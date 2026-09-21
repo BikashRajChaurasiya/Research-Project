@@ -1,0 +1,792 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { api } from '@/lib/api';
+import SiteHeader from '@/components/SiteHeader';
+import SiteFooter from '@/components/SiteFooter';
+
+interface Source {
+  id: string;
+  title: string;
+  authors: string | null;
+  year: number | null;
+  journal: string | null;
+  relevancyScore: number | null;
+  isFinalKept: boolean;
+}
+
+const STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
+  DRAFT:          { bg: '#f3f4f6', fg: '#4b5563' },
+  KEYWORDS_READY: { bg: '#eff6ff', fg: '#1d4ed8' },
+  FETCHING:       { bg: '#fef3c7', fg: '#92400e' },
+  FILTERED:       { bg: '#e0e7ff', fg: '#3730a3' },
+  REPORT_READY:   { bg: '#ecfdf5', fg: '#065f46' },
+  ARCHIVED:       { bg: '#f3f4f6', fg: '#9ca3af' },
+};
+
+export default function ProjectPage() {
+  const params = useParams();
+  const router = useRouter();
+  const projectId = params.id as string;
+
+  const [project, setProject] = useState<any>(null);
+  const [keywords, setKeywords] = useState<Record<string, string[]> | null>(null);
+  const [sources, setSources] = useState<Source[] | null>(null);
+  const [report, setReport] = useState<any>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Keyword edit mode
+  const [editingKeywords, setEditingKeywords] = useState(false);
+  const [editBuffer, setEditBuffer] = useState<Record<string, string[]>>({});
+
+  // Fetch limit edit
+  const [editingFetchLimit, setEditingFetchLimit] = useState(false);
+  const [fetchLimitBuffer, setFetchLimitBuffer] = useState(100);
+
+  // Manual add
+  const [showManualAdd, setShowManualAdd] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualAuthors, setManualAuthors] = useState('');
+  const [manualYear, setManualYear] = useState('');
+  const [manualDoi, setManualDoi] = useState('');
+  const [manualAbstract, setManualAbstract] = useState('');
+  const [pasteText, setPasteText] = useState('');
+
+  async function loadAll() {
+    try {
+      const p = await api.getProject(projectId);
+      setProject(p);
+      if (p.keywordsJson) setKeywords(JSON.parse(p.keywordsJson));
+      setFetchLimitBuffer(p.fetchLimit ?? 100);
+
+      if (['FETCHING', 'FILTERED', 'REPORT_READY'].includes(p.status)) {
+        try {
+          const triage = await api.getTriage(projectId);
+          setSources(triage);
+        } catch {}
+      }
+    } catch (err: any) {
+      if (err.message.includes('401')) router.push('/login');
+      else setError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, [projectId]);
+
+  async function run(action: string, fn: () => Promise<any>) {
+    setBusy(action);
+    setError(null);
+    try {
+      await fn();
+      await loadAll();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleGenerateKeywords() {
+    await run('keywords', async () => {
+      const res = await api.generateKeywords(projectId);
+      setKeywords(res.keywords);
+      setEditingKeywords(false);
+    });
+  }
+
+  async function handleSaveKeywords() {
+    setBusy('saveKeywords');
+    setError(null);
+    try {
+      await api.updateKeywords(projectId, editBuffer);
+      setKeywords(editBuffer);
+      setEditingKeywords(false);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveFetchLimit() {
+    setBusy('saveFetchLimit');
+    setError(null);
+    try {
+      // Adjust the api method name if yours differs
+      await api.updateProject(projectId, { fetchLimit: fetchLimitBuffer });
+      setProject({ ...project, fetchLimit: fetchLimitBuffer });
+      setEditingFetchLimit(false);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSearch() {
+    await run('search', () => api.fetchPapers(projectId));
+  }
+
+  async function handleFilter() {
+    await run('filter', async () => {
+      await api.runFilter(projectId);
+      const triage = await api.getTriage(projectId);
+      setSources(triage);
+    });
+  }
+
+  async function loadTriage() {
+    try {
+      const triage = await api.getTriage(projectId);
+      setSources(triage);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function toggleKeep(sourceId: string, current: boolean) {
+    await api.updateTriage(projectId, sourceId, !current);
+    loadTriage();
+  }
+
+  async function handleGenerateReport() {
+    await run('report', async () => {
+      const res = await api.generateReport(projectId);
+      setReport(res);
+    });
+  }
+
+  async function handleManualAdd(e: React.FormEvent) {
+    e.preventDefault();
+    await run('manualAdd', async () => {
+      await api.importSourceManual(projectId, {
+        title: manualTitle,
+        authors: manualAuthors || undefined,
+        year: manualYear ? Number(manualYear) : undefined,
+        doi: manualDoi || undefined,
+        abstract: manualAbstract || undefined,
+      });
+      setManualTitle('');
+      setManualAuthors('');
+      setManualYear('');
+      setManualDoi('');
+      setManualAbstract('');
+      loadTriage();
+    });
+  }
+
+  async function handlePasteImport() {
+    await run('pasteImport', async () => {
+      await api.importSourcesFromText(projectId, pasteText);
+      setPasteText('');
+      loadTriage();
+    });
+  }
+
+  async function handleDownloadDocx() {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(api.exportDocxUrl(projectId), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${project.topic.slice(0, 40)}.docx`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  // ── Loading ──
+  if (!project) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <SiteHeader isAuthenticated />
+        <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-10">
+          <p style={{ color: '#6b7280' }}>Loading project…</p>
+        </main>
+        <SiteFooter />
+      </div>
+    );
+  }
+
+  const keptCount = sources?.filter((s) => s.isFinalKept).length ?? 0;
+  const statusColors = STATUS_COLORS[project.status] ?? STATUS_COLORS.DRAFT;
+  const hasKeywords = !!keywords && Object.keys(keywords).length > 0;
+  const hasSources = !!sources && sources.length > 0;
+  const hasReport = project.status === 'REPORT_READY';
+  const fetchLimit = project.fetchLimit ?? 100;
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <SiteHeader isAuthenticated />
+
+      <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-10">
+        <Link
+          href="/"
+          className="text-sm inline-flex items-center gap-1 mb-4 hover:opacity-80"
+          style={{ color: '#6b7280' }}
+        >
+          ← All projects
+        </Link>
+
+        {/* ── Title block ── */}
+        <div className="mb-8">
+          <h1 className="text-2xl font-semibold tracking-tight mb-2">{project.topic}</h1>
+          <div className="flex flex-wrap items-center gap-3 text-sm" style={{ color: '#6b7280' }}>
+            <span>
+              {project.yearFrom ?? '—'}–{project.yearTo ?? '—'}
+            </span>
+            <span>·</span>
+            <span>fetch up to {fetchLimit}</span>
+            <span>·</span>
+            <span>keep {project.literatureCount} sources</span>
+            {sources && (
+              <>
+                <span>·</span>
+                <span>
+                  {keptCount}/{sources.length} kept
+                </span>
+              </>
+            )}
+            <span
+              className="text-xs font-medium px-2 py-0.5 rounded-full"
+              style={{ background: statusColors.bg, color: statusColors.fg }}
+            >
+              {project.status.replace(/_/g, ' ')}
+            </span>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            className="mb-6 p-3 rounded-md text-sm"
+            style={{ background: '#fef2f2', color: 'var(--danger, #b91c1c)' }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-4">
+          {/* ── STEP 1: Keywords ── */}
+          <StepCard
+            number={1}
+            title="Keywords"
+            description="AI-generated search terms for Semantic Scholar. Edit as needed."
+            done={hasKeywords}
+            active={project.status === 'DRAFT'}
+          >
+            <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+              <button
+                className={hasKeywords ? 'btn-secondary' : 'btn-primary'}
+                onClick={handleGenerateKeywords}
+                disabled={busy === 'keywords'}
+              >
+                {busy === 'keywords'
+                  ? 'Generating…'
+                  : hasKeywords
+                  ? 'Regenerate keywords'
+                  : 'Generate keywords'}
+              </button>
+
+              {keywords && !editingKeywords && (
+                <button
+                  className="btn-secondary text-sm"
+                  onClick={() => {
+                    setEditBuffer(JSON.parse(JSON.stringify(keywords)));
+                    setEditingKeywords(true);
+                  }}
+                >
+                  ✎ Edit keywords
+                </button>
+              )}
+
+              {editingKeywords && (
+                <div className="flex gap-2">
+                  <button
+                    className="btn-secondary text-sm"
+                    onClick={() => setEditingKeywords(false)}
+                    disabled={busy === 'saveKeywords'}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-primary text-sm"
+                    onClick={handleSaveKeywords}
+                    disabled={busy === 'saveKeywords'}
+                  >
+                    {busy === 'saveKeywords' ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* VIEW MODE */}
+            {keywords && !editingKeywords && (
+              <div className="flex flex-col gap-3">
+                {Object.entries(keywords).map(([category, terms]) => (
+                  <div key={category}>
+                    <p
+                      className="text-xs uppercase tracking-wide font-medium mb-2"
+                      style={{ color: '#6b7280' }}
+                    >
+                      {category}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {terms.map((t, i) => (
+                        <span
+                          key={i}
+                          className="text-xs px-2 py-1 rounded-full"
+                          style={{ background: '#eef2ff', color: '#3730a3' }}
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* EDIT MODE */}
+            {keywords && editingKeywords && (
+              <div className="flex flex-col gap-4">
+                {Object.entries(editBuffer).map(([category, terms]) => (
+                  <div key={category}>
+                    <p
+                      className="text-xs uppercase tracking-wide font-medium mb-2"
+                      style={{ color: '#6b7280' }}
+                    >
+                      {category}
+                    </p>
+
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {terms.length === 0 && (
+                        <span className="text-xs italic" style={{ color: '#9ca3af' }}>
+                          (no keywords in this category)
+                        </span>
+                      )}
+                      {terms.map((t, i) => (
+                        <span
+                          key={i}
+                          className="text-xs px-2 py-1 rounded-full inline-flex items-center gap-1.5"
+                          style={{ background: '#eef2ff', color: '#3730a3' }}
+                        >
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const copy = { ...editBuffer };
+                              copy[category] = terms.filter((_, idx) => idx !== i);
+                              setEditBuffer(copy);
+                            }}
+                            className="hover:opacity-60 font-bold text-sm"
+                            style={{ lineHeight: 1 }}
+                            aria-label={`Remove ${t}`}
+                            title="Remove"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder={`Add ${category.toLowerCase()} keyword… (press Enter)`}
+                      className="w-full text-sm p-2 border rounded"
+                      style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const val = (e.currentTarget as HTMLInputElement).value.trim();
+                          if (!val) return;
+                          if (terms.includes(val)) {
+                            (e.currentTarget as HTMLInputElement).value = '';
+                            return;
+                          }
+                          const copy = { ...editBuffer };
+                          copy[category] = [...terms, val];
+                          setEditBuffer(copy);
+                          (e.currentTarget as HTMLInputElement).value = '';
+                        }
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!keywords && (
+              <p className="text-sm" style={{ color: '#6b7280' }}>
+                Click &quot;Generate keywords&quot; to get started.
+              </p>
+            )}
+          </StepCard>
+
+          {/* ── STEP 2: Search ── */}
+          <StepCard
+            number={2}
+            title="Search papers"
+            description="Fetch from Semantic Scholar using the keywords above."
+            active={hasKeywords && !hasSources}
+          >
+            {/* Fetch limit row */}
+            <div
+              className="flex items-center gap-3 mb-4 flex-wrap p-3 rounded-md"
+              style={{ background: '#f9fafb' }}
+            >
+              <span className="text-sm font-medium">Fetch limit:</span>
+
+              {!editingFetchLimit ? (
+                <>
+                  <span
+                    className="text-sm font-semibold"
+                    style={{ color: 'var(--petrol)' }}
+                  >
+                    {fetchLimit} papers
+                  </span>
+                  <button
+                    className="text-xs hover:underline"
+                    style={{ color: 'var(--petrol)' }}
+                    onClick={() => {
+                      setFetchLimitBuffer(fetchLimit);
+                      setEditingFetchLimit(true);
+                    }}
+                  >
+                    ✎ Change
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="number"
+                    min={20}
+                    max={100}
+                    value={fetchLimitBuffer}
+                    onChange={(e) => setFetchLimitBuffer(Number(e.target.value))}
+                    className="w-24 text-sm p-1 border rounded"
+                    style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                  />
+                  <span className="text-xs" style={{ color: '#6b7280' }}>
+                    (20–100)
+                  </span>
+                  <button
+                    className="btn-primary text-xs"
+                    onClick={handleSaveFetchLimit}
+                    disabled={busy === 'saveFetchLimit'}
+                  >
+                    {busy === 'saveFetchLimit' ? 'Saving…' : 'Save'}
+                  </button>
+                  <button
+                    className="btn-secondary text-xs"
+                    onClick={() => setEditingFetchLimit(false)}
+                    disabled={busy === 'saveFetchLimit'}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 flex-wrap mb-4">
+              <button
+                className="btn-primary"
+                onClick={handleSearch}
+                disabled={busy === 'search' || !hasKeywords}
+                title={!hasKeywords ? 'Generate keywords first' : ''}
+              >
+                {busy === 'search' ? 'Fetching…' : 'Fetch papers'}
+              </button>
+              {!hasKeywords && (
+                <span className="text-sm" style={{ color: '#6b7280' }}>
+                  Generate keywords first.
+                </span>
+              )}
+            </div>
+
+            <details className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border, #e5e7eb)' }}>
+              <summary
+                className="cursor-pointer text-sm font-medium select-none"
+                style={{ color: 'var(--petrol)' }}
+              >
+                Add your own sources (optional)
+              </summary>
+
+              <div className="mt-4 flex flex-col gap-3">
+                <button
+                  className="btn-secondary w-fit text-sm"
+                  onClick={() => setShowManualAdd((s) => !s)}
+                >
+                  {showManualAdd ? 'Close manual add' : '+ Add manually'}
+                </button>
+
+                {showManualAdd && (
+                  <form
+                    onSubmit={handleManualAdd}
+                    className="flex flex-col gap-2 p-4 rounded-md"
+                    style={{ background: '#f9fafb' }}
+                  >
+                    <input
+                      type="text"
+                      placeholder="Title"
+                      value={manualTitle}
+                      onChange={(e) => setManualTitle(e.target.value)}
+                      required
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Authors"
+                        value={manualAuthors}
+                        onChange={(e) => setManualAuthors(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        placeholder="Year"
+                        value={manualYear}
+                        onChange={(e) => setManualYear(e.target.value)}
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="DOI (optional)"
+                      value={manualDoi}
+                      onChange={(e) => setManualDoi(e.target.value)}
+                    />
+                    <textarea
+                      placeholder="Summary / abstract / main point"
+                      value={manualAbstract}
+                      onChange={(e) => setManualAbstract(e.target.value)}
+                      rows={2}
+                      className="p-2 border rounded"
+                      style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                    />
+                    <button
+                      type="submit"
+                      className="btn-primary w-fit"
+                      disabled={busy === 'manualAdd'}
+                    >
+                      {busy === 'manualAdd' ? 'Adding…' : 'Add source'}
+                    </button>
+                  </form>
+                )}
+
+                <div>
+                  <p className="text-sm mb-2" style={{ color: '#6b7280' }}>
+                    Or paste a whole reference list / matrix — AI will extract each entry:
+                  </p>
+                  <textarea
+                    placeholder="Paste your existing literature matrix or reference list here..."
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    rows={4}
+                    className="w-full p-2 border rounded mb-2"
+                    style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                  />
+                  <button
+                    className="btn-secondary"
+                    onClick={handlePasteImport}
+                    disabled={busy === 'pasteImport' || !pasteText}
+                  >
+                    {busy === 'pasteImport' ? 'Importing…' : 'Import from pasted text'}
+                  </button>
+                </div>
+              </div>
+            </details>
+          </StepCard>
+
+          {/* ── STEP 3: Filter & review ── */}
+          <StepCard
+            number={3}
+            title="Filter & review"
+            description="Dedup, year filter, and open-access check — then review the list."
+            active={hasSources}
+            done={keptCount > 0}
+          >
+            <div className="flex gap-2 flex-wrap mb-4">
+              <button className="btn-secondary" onClick={loadTriage}>
+                Refresh list
+              </button>
+              <button
+                className="btn-primary"
+                onClick={handleFilter}
+                disabled={busy === 'filter'}
+              >
+                {busy === 'filter' ? 'Filtering…' : 'Run filters'}
+              </button>
+            </div>
+
+            {sources && sources.length > 0 && (
+              <>
+                <p className="text-sm mb-3" style={{ color: '#6b7280' }}>
+                  <span className="font-medium" style={{ color: 'var(--petrol)' }}>
+                    {keptCount}
+                  </span>{' '}
+                  of {sources.length} sources kept
+                </p>
+                <div
+                  className="flex flex-col gap-1 max-h-96 overflow-y-auto rounded-md border"
+                  style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                >
+                  {sources.map((s) => (
+                    <label
+                      key={s.id}
+                      className="flex items-start gap-3 text-sm p-3 cursor-pointer transition-colors hover:bg-[#f9fafb]"
+                      style={{
+                        background: s.isFinalKept ? '#f0f7f6' : 'transparent',
+                        borderBottom: '1px solid var(--border, #f3f4f6)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={s.isFinalKept}
+                        onChange={() => toggleKeep(s.id, s.isFinalKept)}
+                        className="mt-1 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium leading-snug">{s.title}</p>
+                        <p className="text-xs mt-1" style={{ color: '#9ca3af' }}>
+                          {s.authors || 'Unknown authors'} · {s.year ?? 'n.d.'} · score{' '}
+                          {s.relevancyScore?.toFixed(2) ?? '—'}
+                          {s.journal && ` · ${s.journal}`}
+                        </p>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {(!sources || sources.length === 0) && (
+              <p className="text-sm" style={{ color: '#6b7280' }}>
+                No sources yet — fetch or import papers above, then run filters.
+              </p>
+            )}
+          </StepCard>
+
+          {/* ── STEP 4: Report ── */}
+          <StepCard
+            number={4}
+            title="Generate report"
+            description="AI drafts Tier 1/2/3 review with citations. Always verify before use."
+            active={keptCount > 0}
+            done={hasReport}
+          >
+            <div className="flex gap-2 flex-wrap mb-4">
+              <button
+                className="btn-primary"
+                onClick={handleGenerateReport}
+                disabled={busy === 'report' || keptCount === 0}
+              >
+                {busy === 'report'
+                  ? 'Writing…'
+                  : hasReport
+                  ? 'Regenerate report'
+                  : 'Generate report'}
+              </button>
+              {hasReport && (
+                <button className="btn-secondary" onClick={handleDownloadDocx}>
+                  ⬇ Download .docx
+                </button>
+              )}
+            </div>
+
+            {keptCount === 0 && (
+              <p className="text-sm" style={{ color: '#6b7280' }}>
+                Filter and keep sources first.
+              </p>
+            )}
+
+            {report && (
+              <>
+                <div
+                  className="text-xs p-2 rounded mb-3"
+                  style={{ background: '#fef3c7', color: '#92400e' }}
+                >
+                  ⚠️ AI-generated draft — verify all citations before submission.
+                </div>
+                <div
+                  className="prose prose-sm max-w-none p-5 rounded-md mt-3 max-h-[500px] overflow-y-auto"
+                  style={{ background: '#fafafa', border: '1px solid var(--border, #e5e7eb)' }}
+                >
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {report.contentMarkdown}
+                  </ReactMarkdown>
+                </div>
+              </>
+            )}
+          </StepCard>
+        </div>
+
+        {/* Bottom actions */}
+        <div className="flex gap-2 mt-8">
+          <Link href="/settings" className="btn-secondary" style={{ textDecoration: 'none' }}>
+            AI settings
+          </Link>
+          <Link href="/" className="btn-secondary" style={{ textDecoration: 'none' }}>
+            All projects
+          </Link>
+        </div>
+      </main>
+
+      <SiteFooter />
+    </div>
+  );
+}
+
+/* ── Reusable step card ── */
+function StepCard({
+  number,
+  title,
+  description,
+  active = false,
+  done = false,
+  children,
+}: {
+  number: number;
+  title: string;
+  description?: string;
+  active?: boolean;
+  done?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      className="card p-5 border transition-all"
+      style={{
+        borderColor: active && !done ? 'var(--petrol)' : 'var(--border, #e5e7eb)',
+      }}
+    >
+      <div className="flex items-start gap-3 mb-4">
+        <div
+          className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold text-white shrink-0"
+          style={{ background: done ? '#059669' : active ? 'var(--petrol)' : '#9ca3af' }}
+        >
+          {done ? '✓' : number}
+        </div>
+        <div className="flex-1">
+          <h2 className="font-medium">{title}</h2>
+          {description && (
+            <p className="text-sm mt-0.5" style={{ color: '#6b7280' }}>
+              {description}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="pl-10">{children}</div>
+    </section>
+  );
+}
