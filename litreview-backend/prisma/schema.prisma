@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  passwordHash        String
+  name                String?
+  role                String    @default("USER")
+  isVerified          Boolean   @default(false)
+  verificationCode    String?
+  verificationExpiry  DateTime?
+  resetCode           String?
+  resetCodeExpiry     DateTime?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  monthlyTokenUsed    Float     @default(0)
+  monthlyBudgetLimit  Float     @default(5.0)
+  openRouterApiKey    String?
+  preferredModel      String?   @default("meta-llama/llama-3.2-3b-instruct:free")
+  createdAt           DateTime  @default(now())
+  projects            Project[]
+}
+
+model Project {
+  id              String     @id @default(uuid())
+  userId          String
+  user            User       @relation(fields: [userId], references: [id])
+  topic           String
+  author          String?
+  department      String?
+  university      String?
+  literatureCount Int        @default(20)
+  fetchLimit      Int        @default(100)   // ⬅️ NEW
+  yearFrom        Int?
+  yearTo          Int?
+  keywordsJson    String?
+  status          String     @default("DRAFT")
+  isDeleted       Boolean    @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime   @default(now())
+  sources         Source[]
+  auditLogs       AuditLog[]
+  reports         ReportVersion[]
+}
+
+model Source {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id])
+  doi            String?
+  title          String
+  authors        String?
+  year           Int?
+  journal        String?
+  abstract       String?
+  isOpenAccess   Boolean  @default(false)
+  relevancyScore Float?
+  isFinalKept    Boolean  @default(false)
+  manualQuartile String?
+  origin         String   @default("AUTO_SEARCH")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  stage       String
+  totalBefore Int?
+  totalAfter  Int?
+  reason      String?
+  createdAt   DateTime @default(now())
+}
+
+model ReportVersion {
+  id                 String   @id @default(uuid())
+  projectId          String
+  project            Project  @relation(fields: [projectId], references: [id])
+  version            Int
+  contentMarkdown    String
+  estimatedTokenCost Float?
+  createdAt          DateTime @default(now())
+}
