@@ -248,7 +248,50 @@ export default function ProjectPage() {
     await run("report", async () => {
       const res = await api.generateReport(projectId);
       setReport(res);
+      try {
+        await savePdf(res.version, res.createdAt);
+      } catch (err: unknown) {
+        throw new Error(
+          `Report generated, but its PDF could not be downloaded. Use Download PDF to try again. ${errorMessage(err)}`,
+        );
+      }
     });
+  }
+
+  async function savePdf(version?: number, generatedAt?: string) {
+    const blob = (await api.downloadReportPdf(projectId, version)) as Blob;
+    if (!blob.size || blob.type !== "application/pdf") {
+      throw new Error("The server returned an invalid PDF file.");
+    }
+    const safeTopic = (project?.topic ?? "research-report")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/gi, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 60);
+    const now = generatedAt ? new Date(generatedAt) : new Date();
+    const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Report_${safeTopic || "Research_Report"}_${date}.pdf`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function handleDownloadPdf() {
+    setBusy("pdf");
+    setError(null);
+    try {
+      await savePdf(report?.version, report?.createdAt);
+    } catch (err: unknown) {
+      setError(`PDF download failed: ${errorMessage(err)}`);
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function handleManualAdd(e: React.FormEvent) {
@@ -1006,18 +1049,23 @@ export default function ProjectPage() {
               <button
                 className="btn-primary"
                 onClick={handleGenerateReport}
-                disabled={busy === "report" || keptCount === 0}
+                disabled={busy !== null || keptCount === 0}
               >
                 {busy === "report"
-                  ? "Writing…"
+                  ? "Writing and preparing PDF…"
                   : hasReport
                     ? "Regenerate report"
                     : "Generate report"}
               </button>
               {hasReport && (
-                <button className="btn-secondary" onClick={handleDownloadDocx}>
-                  ⬇ Download .docx
-                </button>
+                <>
+                  <button className="btn-secondary" onClick={handleDownloadPdf} disabled={busy !== null}>
+                    {busy === "pdf" ? "Preparing PDF…" : "⬇ Download PDF"}
+                  </button>
+                  <button className="btn-secondary" onClick={handleDownloadDocx} disabled={busy !== null}>
+                    ⬇ Download .docx
+                  </button>
+                </>
               )}
             </div>
 

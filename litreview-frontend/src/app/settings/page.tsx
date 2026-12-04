@@ -75,7 +75,7 @@ export default function SettingsPage() {
       setNewKey("");
       setKeyMessage({
         type: "ok",
-        text: `Connection verified with ${connection.model}; key saved. Estimated test cost: $${connection.estimatedCost.toFixed(6)}.`,
+        text: `OpenRouter key verified and saved. Selected model: ${connection.model}.`,
       });
       await load();
     } catch (err: unknown) {

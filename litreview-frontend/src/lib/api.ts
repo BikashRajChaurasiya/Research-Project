@@ -152,7 +152,11 @@ export const api = {
 
   // ── Report ──
   generateReport: (projectId: string) =>
-    request(`/projects/${projectId}/report/generate`, { method: "POST" }),
+    request(`/projects/${projectId}/report/generate`, {
+      method: "POST",
+      // Free models can take several minutes to produce the full literature matrix.
+      signal: AbortSignal.timeout(300_000),
+    }),
   getLatestReport: (projectId: string) =>
     request(`/projects/${projectId}/report/latest`),
   listReportVersions: (projectId: string) =>
@@ -160,6 +164,10 @@ export const api = {
   downloadReport: (projectId: string, version?: number) =>
     request(
       `/projects/${projectId}/report/export.docx${version ? `?version=${version}` : ""}`,
+    ),
+  downloadReportPdf: (projectId: string, version?: number) =>
+    request(
+      `/projects/${projectId}/report/export.pdf${version ? `?version=${version}` : ""}`,
     ),
   exportDocxUrl: (projectId: string) =>
     `${API_BASE}/projects/${projectId}/report/export.docx`,

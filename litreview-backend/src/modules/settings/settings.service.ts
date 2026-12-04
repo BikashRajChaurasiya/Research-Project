@@ -6,33 +6,20 @@ import {
   isEncryptedSecret,
 } from '../../common/utils/secret-crypto';
 import { LlmService } from '../llm/llm.service';
-import { CostService } from '../cost/cost.service';
 
 @Injectable()
 export class SettingsService {
   constructor(
     private prisma: PrismaService,
     private llm: LlmService,
-    private cost: CostService,
   ) {}
 
   async testApiKey(userId: string, apiKey: string) {
-    await this.cost.checkBudget(userId, 100);
+    await this.llm.validateApiKey(apiKey.trim());
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    const result = await this.llm.complete(
-      'Reply with the single word OK.',
-      apiKey.trim(),
-      user?.preferredModel,
-      8,
-    );
-    const estimatedCost = await this.cost.recordUsage(
-      userId,
-      result.estimatedTokens,
-    );
     return {
       valid: true,
       model: user?.preferredModel ?? 'openrouter/free',
-      estimatedCost,
     };
   }
 
