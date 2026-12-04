@@ -1,0 +1,21 @@
+# Bug fixes and issue history
+
+This list is based on active code, available Git history, and checked-in build logs. Where the evidence does not identify the original cause, that is stated explicitly. Historical fixes are not claims that every scenario has been retested against this checkout.
+
+| Issue | Cause supported by evidence | Fix / current behavior | Changed files or evidence |
+| --- | --- | --- | --- |
+| Registration returned a server error for duplicate or concurrent email submissions | Commit `6cbb028` shows unique constraint errors could escape as unhandled database errors. The code does not establish that this was the only cause of every reported registration 500. | Current registration maps Prisma `P2002` to HTTP 409 `Email already registered`; unexpected account creation errors are logged. | `litreview-backend/src/modules/auth/auth.service.ts`; registration DTO also normalizes and validates email/password in `src/modules/auth/dto/register.dto.ts`. Original error source beyond this case: **Not verified**. |
+| Verification email delivery failed during registration | Earlier code deleted the newly created account when mail delivery failed, preventing retry. Current code keeps an unverified account and logs the delivery error; resend endpoint supports retry. | Preserve account and retry email through `/auth/resend-verification`. | `litreview-backend/src/modules/auth/auth.service.ts`; commit `6cbb028`. |
+| Registration without configured mail provider could fail in local development | Historical build log documents that mail delivery needed a local fallback. | Current `MailService` logs the code/link when Resend is not configured. | `litreview-backend/src/modules/mail/mail.service.ts`; historical `PHASE1_COMPLETE_BUILD_LOG___alll for this.md`. |
+| OpenAlex retry exhaustion could appear as an internal server error | Historical build log says repeated 429 retries could finish without a useful error. | Search now throws a service-unavailable error after retry exhaustion. | `litreview-backend/src/modules/search/search.service.ts`; historical build log. |
+| Prisma 7 broke the datasource URL setup used by this project | Historical setup log records the v7 configuration incompatibility with the schema syntax then in use. | Project pins Prisma and `@prisma/client` to major version 6; use lockfile install and do not upgrade Prisma without migration work. | `litreview-backend/package.json`, lockfile, `prisma/schema.prisma`; `SETUP_LOG_Phase1.md`. |
+| Strict TypeScript rejected JWT secret type | Historical setup log identifies `string | undefined` not satisfying the JWT option type. | Current strategy uses an explicit assertion; startup also validates the secret exists and has minimum length. | `litreview-backend/src/modules/auth/jwt.strategy.ts`, `src/main.ts`. |
+| Two simultaneous report generations could allocate the same version | Unique index and service retry logic are present in current code; migration introduced `(projectId, version)` uniqueness. | On Prisma unique conflict, version allocation is retried once. | `litreview-backend/src/modules/report/report.service.ts`, migration `20261204133000_unique_report_versions/migration.sql`. |
+| PDF export feature | Current implementation adds authenticated export of a saved version and streams the PDF response. No additional historical bug is asserted here. | See [PDF report flow](PDF_REPORT.md). | `litreview-backend/src/modules/report/report.controller.ts`, `src/common/utils/markdown-to-pdf.ts`, frontend project page. |
+
+## Diagnose a registration 500
+
+1. Confirm PostgreSQL responds at `/health` and that migrations are applied.
+2. Check the backend log for `Could not create account` (database/account creation) or `Verification email delivery failed` (mail step).
+3. If the email already exists, current behavior should be a 409 conflict. If account creation succeeded but mail failed, the unverified account is retained; try resend verification after the configured cooldown.
+4. The exact cause of the historical reported registration server error is **Not verified** from available records. Capture the backend exception and HTTP response before attributing it to a particular dependency.
