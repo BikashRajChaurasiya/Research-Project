@@ -3,7 +3,9 @@ import {
   UnauthorizedException,
   BadRequestException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { randomInt } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
@@ -19,6 +21,7 @@ function generateCode(): string {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
@@ -33,20 +36,36 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const code = generateCode();
 
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        name: dto.name,
-        verificationCode: code,
-        verificationExpiry: new Date(Date.now() + 10 * 60 * 1000),
-      },
-    });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          passwordHash,
+          name: dto.name?.trim() || null,
+          verificationCode: code,
+          verificationExpiry: new Date(Date.now() + 10 * 60 * 1000),
+        },
+      });
+    } catch (error) {
+      // The initial lookup improves the common path; the unique index handles
+      // two concurrent registration requests safely.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Email already registered');
+      }
+      this.logger.error('Could not create account', error);
+      throw error;
+    }
 
     try {
       await this.mail.sendVerificationCode(email, code);
     } catch (error) {
-      await this.prisma.user.delete({ where: { id: user.id } });
+      // Keep the unverified account so delivery can be retried via
+      // /auth/resend-verification. Never delete data because email is down.
+      this.logger.error(`Verification email delivery failed for ${email}`, error);
       throw error;
     }
     return { message: 'Verification code sent to email', userId: user.id };
