@@ -1,14 +1,17 @@
-'use client';
+"use client";
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { api, setToken } from '@/lib/api';
+import { Suspense, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { api, setToken } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const searchParams = useSearchParams();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -19,9 +22,9 @@ export default function LoginPage() {
     try {
       const res = await api.login(email, password);
       setToken(res.accessToken);
-      router.push('/');
-    } catch (err: any) {
-      setError(err.message);
+      router.push("/");
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -32,13 +35,13 @@ export default function LoginPage() {
       {/* ── Header ── */}
       <header
         className="w-full border-b"
-        style={{ borderColor: 'var(--border, #e5e7eb)', background: '#ffffff' }}
+        style={{ borderColor: "var(--border, #e5e7eb)", background: "#ffffff" }}
       >
         <div className="max-w-6xl mx-auto flex items-center justify-between px-6 py-4">
           <Link href="/" className="flex items-center gap-2">
             <div
               className="w-8 h-8 rounded-md flex items-center justify-center text-white font-bold"
-              style={{ background: 'var(--petrol)' }}
+              style={{ background: "var(--petrol)" }}
             >
               L
             </div>
@@ -46,17 +49,18 @@ export default function LoginPage() {
               LitReview
             </span>
           </Link>
-          <nav className="hidden md:flex items-center gap-6 text-sm" style={{ color: '#4b5563' }}>
-            <Link href="/" className="hover:opacity-80">Home</Link>
-            <Link href="/about" className="hover:opacity-80">About</Link>
-            <Link href="/docs" className="hover:opacity-80">Docs</Link>
-            <Link href="/contact" className="hover:opacity-80">Contact</Link>
-          </nav>
+          <Link
+            href="/"
+            className="text-sm hover:opacity-80"
+            style={{ color: "#4b5563" }}
+          >
+            Home
+          </Link>
           <div className="flex items-center gap-3 text-sm">
             <Link
               href="/register"
               className="px-3 py-1.5 rounded-md border"
-              style={{ borderColor: 'var(--petrol)', color: 'var(--petrol)' }}
+              style={{ borderColor: "var(--petrol)", color: "var(--petrol)" }}
             >
               Register
             </Link>
@@ -69,6 +73,25 @@ export default function LoginPage() {
         <div className="card w-full max-w-sm p-8">
           <p className="eyebrow mb-1">Literature Review Generator</p>
           <h1 className="text-2xl mb-6">Sign in</h1>
+          {searchParams.get("verified") === "1" && (
+            <p
+              className="text-sm p-3 rounded mb-4"
+              role="status"
+              style={{ background: "#ecfdf5", color: "#065f46" }}
+            >
+              Email verified. Sign in to continue.
+            </p>
+          )}
+          {searchParams.get("verified") === "0" && (
+            <p
+              className="text-sm p-3 rounded mb-4"
+              role="alert"
+              style={{ background: "#fef2f2", color: "var(--danger)" }}
+            >
+              That verification link is invalid or expired. Request a new code
+              from the registration screen.
+            </p>
+          )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <input
@@ -92,26 +115,30 @@ export default function LoginPage() {
               <Link
                 href="/forgot-password"
                 className="text-xs hover:underline"
-                style={{ color: 'var(--petrol)' }}
+                style={{ color: "var(--petrol)" }}
               >
                 Forgot password?
               </Link>
             </div>
 
             {error && (
-              <p className="text-sm" style={{ color: 'var(--danger)' }}>
+              <p className="text-sm" style={{ color: "var(--danger)" }}>
                 {error}
               </p>
             )}
 
-            <button type="submit" className="btn-primary mt-2" disabled={loading}>
-              {loading ? 'Signing in…' : 'Sign in'}
+            <button
+              type="submit"
+              className="btn-primary mt-2"
+              disabled={loading}
+            >
+              {loading ? "Signing in…" : "Sign in"}
             </button>
           </form>
 
-          <p className="text-sm mt-5" style={{ color: '#6b7280' }}>
-            No account yet?{' '}
-            <Link href="/register" style={{ color: 'var(--petrol)' }}>
+          <p className="text-sm mt-5" style={{ color: "#6b7280" }}>
+            No account yet?{" "}
+            <Link href="/register" style={{ color: "var(--petrol)" }}>
               Register
             </Link>
           </p>
@@ -121,29 +148,43 @@ export default function LoginPage() {
       {/* ── Footer ── */}
       <footer
         className="w-full border-t"
-        style={{ borderColor: 'var(--border, #e5e7eb)', background: '#fafafa' }}
+        style={{ borderColor: "var(--border, #e5e7eb)", background: "#fafafa" }}
       >
         <div
           className="max-w-6xl mx-auto px-6 py-6 flex flex-col md:flex-row items-center justify-between gap-4 text-sm"
-          style={{ color: '#6b7280' }}
+          style={{ color: "#6b7280" }}
         >
           <div className="flex flex-col md:flex-row items-center gap-2 md:gap-4">
-            <span>© {new Date().getFullYear()} LitReview. All rights reserved.</span>
+            <span>
+              © {new Date().getFullYear()} LitReview. All rights reserved.
+            </span>
             <span className="hidden md:inline">·</span>
             <span>
-              AI Tools by{' '}
-              <span className="font-semibold" style={{ color: 'var(--petrol)' }}>
+              AI Tools by{" "}
+              <span
+                className="font-semibold"
+                style={{ color: "var(--petrol)" }}
+              >
                 Aatma Prakash Adhikari
               </span>
             </span>
           </div>
-          <div className="flex items-center gap-5">
-            <Link href="/privacy" className="hover:opacity-80">Privacy</Link>
-            <Link href="/terms" className="hover:opacity-80">Terms</Link>
-            <Link href="/contact" className="hover:opacity-80">Contact</Link>
-          </div>
         </div>
       </footer>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          Loading…
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

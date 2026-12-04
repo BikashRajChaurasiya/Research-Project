@@ -12,9 +12,13 @@ export class SourcesController {
   importStructured(
     @CurrentUser() user: { id: string },
     @Param('projectId') projectId: string,
-    @Body() body: { items: any[] },
+    @Body() body: { items: unknown },
   ) {
-    return this.sourcesService.importStructured(user.id, projectId, body.items);
+    return this.sourcesService.importStructured(
+      user.id,
+      projectId,
+      body.items as never[],
+    );
   }
 
   @Post('import-text')

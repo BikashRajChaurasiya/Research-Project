@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -18,7 +19,13 @@ interface OpenAlexWork {
   authorships?: { author: { display_name: string } }[];
 }
 
-function rebuildAbstract(invertedIndex?: Record<string, number[]>): string | null {
+interface OpenAlexResponse {
+  results?: OpenAlexWork[];
+}
+
+function rebuildAbstract(
+  invertedIndex?: Record<string, number[]>,
+): string | null {
   if (!invertedIndex) return null;
   const words: [string, number][] = [];
   for (const [word, positions] of Object.entries(invertedIndex)) {
@@ -35,18 +42,27 @@ export class SearchService {
   constructor(private prisma: PrismaService) {}
 
   private async getOwnedProject(userId: string, projectId: string) {
-    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
-    if (!project || project.isDeleted) throw new NotFoundException('Project not found');
-    if (project.userId !== userId) throw new ForbiddenException('Not your project');
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
+    if (!project || project.isDeleted)
+      throw new NotFoundException('Project not found');
+    if (project.userId !== userId)
+      throw new ForbiddenException('Not your project');
     return project;
   }
 
-  private async fetchWithRetry(url: string, attempts = 4): Promise<any> {
-    let lastErr: any = new Error('OpenAlex: exhausted retries');
+  private async fetchWithRetry(
+    url: string,
+    attempts = 4,
+  ): Promise<OpenAlexResponse> {
+    let lastErr: Error = new Error('OpenAlex: exhausted retries');
     for (let i = 0; i < attempts; i++) {
       try {
         const res = await fetch(url, {
-          headers: { 'User-Agent': 'LitReview/1.0 (mailto:support@example.com)' },
+          headers: {
+            'User-Agent': 'LitReview/1.0 (mailto:support@example.com)',
+          },
         });
 
         if (res.status === 429) {
@@ -63,9 +79,9 @@ export class SearchService {
           throw new Error(`OpenAlex error: ${res.status}`);
         }
 
-        return await res.json();
+        return (await res.json()) as OpenAlexResponse;
       } catch (err) {
-        lastErr = err;
+        lastErr = err instanceof Error ? err : new Error(String(err));
         await new Promise((r) => setTimeout(r, 500 * Math.pow(2, i)));
       }
     }
@@ -99,7 +115,10 @@ export class SearchService {
     const fetchLimit = project.fetchLimit ?? 100;
     this.logger.log(`[SEARCH] Starting fetch — target: ${fetchLimit} papers`);
 
-    const keywords: Record<string, string[]> = JSON.parse(project.keywordsJson);
+    const keywords = JSON.parse(project.keywordsJson) as Record<
+      string,
+      string[]
+    >;
 
     // ── Build MULTIPLE queries (one per category + topic) ──
     const geoTerms = (keywords['Geography'] ?? []).slice(0, 2).join(' ');
@@ -118,7 +137,9 @@ export class SearchService {
     queries.push(project.topic);
 
     // Dedupe
-    const uniqueQueries = Array.from(new Set(queries.filter((q) => q.length > 2)));
+    const uniqueQueries = Array.from(
+      new Set(queries.filter((q) => q.length > 2)),
+    );
 
     this.logger.log(`[SEARCH] Running ${uniqueQueries.length} queries:`);
     uniqueQueries.forEach((q, i) =>
@@ -129,22 +150,26 @@ export class SearchService {
       ? `&mailto=${encodeURIComponent(process.env.OPENALEX_EMAIL)}`
       : '';
 
-    // Clear previous results
-    await this.prisma.source.deleteMany({ where: { projectId } });
-    await this.prisma.auditLog.deleteMany({ where: { projectId } });
-
     // ── Per-query fetch, track results separately for later interleave ──
     const perQueryLimit = 100;
     const seen = new Map<string, OpenAlexWork>();
     const perQuery: Map<string, OpenAlexWork[]> = new Map();
+    let failedQueries = 0;
 
     for (let i = 0; i < uniqueQueries.length; i++) {
       const q = uniqueQueries[i];
       try {
         const data = await this.fetchWithRetry(
-          this.buildUrl(q, perQueryLimit, 1, mailtoParam, project.yearFrom, project.yearTo),
+          this.buildUrl(
+            q,
+            perQueryLimit,
+            1,
+            mailtoParam,
+            project.yearFrom,
+            project.yearTo,
+          ),
         );
-        const results = (data.results ?? []) as OpenAlexWork[];
+        const results = data.results ?? [];
 
         const fresh: OpenAlexWork[] = [];
         for (const w of results) {
@@ -160,8 +185,11 @@ export class SearchService {
         this.logger.log(
           `[SEARCH]   Q${i + 1}: got ${results.length}, +${fresh.length} new (total ${seen.size})`,
         );
-      } catch (err: any) {
-        this.logger.warn(`[SEARCH]   Q${i + 1} failed: ${err.message}`);
+      } catch (err) {
+        failedQueries += 1;
+        this.logger.warn(
+          `[SEARCH]   Q${i + 1} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
         perQuery.set(q, []);
       }
 
@@ -196,6 +224,17 @@ export class SearchService {
       `[SEARCH] Merged unique works: ${seen.size} (using ${merged.length} after interleave)`,
     );
 
+    if (failedQueries === uniqueQueries.length) {
+      throw new ServiceUnavailableException(
+        'OpenAlex could not be reached for any search query. Existing search results were kept; please try again shortly.',
+      );
+    }
+
+    // Replace only after at least one query succeeded; preserve imports and audit history.
+    await this.prisma.source.deleteMany({
+      where: { projectId, origin: 'AUTO_SEARCH' },
+    });
+
     if (merged.length === 0) {
       await this.prisma.auditLog.create({
         data: {
@@ -203,7 +242,7 @@ export class SearchService {
           stage: 'RAW_FETCH',
           totalBefore: 0,
           totalAfter: 0,
-          reason: `No results across ${uniqueQueries.length} queries (year ${project.yearFrom ?? 'any'}–${project.yearTo ?? 'any'})`,
+          reason: `No results across ${uniqueQueries.length} queries (${failedQueries} query failures; year ${project.yearFrom ?? 'any'}–${project.yearTo ?? 'any'})`,
         },
       });
       return { fetched: 0 };
@@ -222,7 +261,8 @@ export class SearchService {
               doi: w.doi ?? null,
               title: w.title ?? 'Untitled',
               authors:
-                w.authorships?.map((a) => a.author.display_name).join(', ') ?? null,
+                w.authorships?.map((a) => a.author.display_name).join(', ') ??
+                null,
               year: w.publication_year ?? null,
               journal: w.primary_location?.source?.display_name ?? null,
               abstract: rebuildAbstract(w.abstract_inverted_index),
@@ -250,6 +290,6 @@ export class SearchService {
     });
 
     this.logger.log(`[SEARCH] ✅ Done — created ${created} sources`);
-    return { fetched: created };
+    return { fetched: created, failedQueries };
   }
 }

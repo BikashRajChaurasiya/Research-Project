@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { Module } from '@nestjs/common';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProjectsModule } from './modules/projects/projects.module';
@@ -9,9 +10,12 @@ import { LlmModule } from './modules/llm/llm.module';
 import { CostModule } from './modules/cost/cost.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SourcesModule } from './modules/sources/sources.module';
-
+import { HealthController } from './health.controller';
+import { PrismaService } from './prisma/prisma.service';
 
 @Module({
+  controllers: [HealthController],
+  providers: [PrismaService],
   imports: [
     AuthModule,
     ProjectsModule,

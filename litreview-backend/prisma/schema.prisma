@@ -22,8 +22,9 @@ model User {
   lockedUntil         DateTime?
   monthlyTokenUsed    Float     @default(0)
   monthlyBudgetLimit  Float     @default(5.0)
+  monthlyBudgetResetAt DateTime @default(now())
   openRouterApiKey    String?
-  preferredModel      String?   @default("meta-llama/llama-3.2-3b-instruct:free")
+  preferredModel      String?   @default("openrouter/free")
   createdAt           DateTime  @default(now())
   projects            Project[]
 }
@@ -86,4 +87,6 @@ model ReportVersion {
   contentMarkdown    String
   estimatedTokenCost Float?
   createdAt          DateTime @default(now())
+
+  @@unique([projectId, version])
 }

@@ -1,5 +1,11 @@
-import { Injectable, UnauthorizedException, BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomInt } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
@@ -8,7 +14,7 @@ import { VerifyEmailDto } from './dto/verify-email.dto';
 import { LoginDto } from './dto/login.dto';
 
 function generateCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return randomInt(100000, 1_000_000).toString();
 }
 
 @Injectable()
@@ -20,7 +26,8 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) throw new ConflictException('Email already registered');
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
@@ -28,7 +35,7 @@ export class AuthService {
 
     const user = await this.prisma.user.create({
       data: {
-        email: dto.email,
+        email,
         passwordHash,
         name: dto.name,
         verificationCode: code,
@@ -36,12 +43,47 @@ export class AuthService {
       },
     });
 
-    await this.mail.sendVerificationCode(dto.email, code);
+    try {
+      await this.mail.sendVerificationCode(email, code);
+    } catch (error) {
+      await this.prisma.user.delete({ where: { id: user.id } });
+      throw error;
+    }
     return { message: 'Verification code sent to email', userId: user.id };
   }
 
+  async resendVerification(emailInput: string) {
+    const email = emailInput.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user || user.isVerified)
+      return {
+        message: 'If the account needs verification, a new code was sent.',
+      };
+    const sentAt = user.verificationExpiry
+      ? user.verificationExpiry.getTime() - 10 * 60 * 1000
+      : 0;
+    if (Date.now() - sentAt < 60 * 1000) {
+      return {
+        message: 'If the account needs verification, a new code was sent.',
+      };
+    }
+    const code = generateCode();
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationCode: code,
+        verificationExpiry: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
+    await this.mail.sendVerificationCode(email, code);
+    return {
+      message: 'If the account needs verification, a new code was sent.',
+    };
+  }
+
   async verifyEmail(dto: VerifyEmailDto) {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) throw new BadRequestException('User not found');
     if (user.isVerified) return { message: 'Already verified' };
 
@@ -54,8 +96,12 @@ export class AuthService {
     }
 
     await this.prisma.user.update({
-      where: { email: dto.email },
-      data: { isVerified: true, verificationCode: null, verificationExpiry: null },
+      where: { email },
+      data: {
+        isVerified: true,
+        verificationCode: null,
+        verificationExpiry: null,
+      },
     });
 
     return { message: 'Email verified successfully' };
@@ -66,7 +112,8 @@ export class AuthService {
   }
 
   async login(dto: LoginDto) {
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) throw new UnauthorizedException('Invalid credentials');
 
     if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -80,59 +127,73 @@ export class AuthService {
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
       const attempts = user.failedLoginAttempts + 1;
-      const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+      const lockedUntil =
+        attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
       await this.prisma.user.update({
-        where: { email: dto.email },
+        where: { email },
         data: { failedLoginAttempts: attempts, lockedUntil },
       });
       throw new UnauthorizedException('Invalid credentials');
     }
 
     await this.prisma.user.update({
-      where: { email: dto.email },
+      where: { email },
       data: { failedLoginAttempts: 0, lockedUntil: null },
     });
 
     const token = this.jwt.sign({ sub: user.id, email: user.email });
-    return { accessToken: token, user: { id: user.id, email: user.email, name: user.name } };
+    return {
+      accessToken: token,
+      user: { id: user.id, email: user.email, name: user.name },
+    };
   }
 
   async forgotPassword(email: string) {
-    console.log(`\n[FORGOT] ━━━ Request: "${email}" ━━━`);
-  
+    email = email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
-  
-    if (!user) {
-      console.log(`[FORGOT] ❌ NO USER FOUND for "${email}"`);
-      console.log(`[FORGOT] Hint: check case sensitivity (lowercase?)`);
+    if (!user) return { message: 'If the email exists, a reset code was sent' };
+    const resetSentAt = user.resetCodeExpiry
+      ? user.resetCodeExpiry.getTime() - 10 * 60 * 1000
+      : 0;
+    if (Date.now() - resetSentAt < 60 * 1000)
       return { message: 'If the email exists, a reset code was sent' };
-    }
-  
-    console.log(`[FORGOT] ✅ User found: ${user.email}`);
-  
+
     const code = generateCode();
     await this.prisma.user.update({
       where: { email },
-      data: { resetCode: code, resetCodeExpiry: new Date(Date.now() + 10 * 60 * 1000) },
+      data: {
+        resetCode: code,
+        resetCodeExpiry: new Date(Date.now() + 10 * 60 * 1000),
+      },
     });
-  
-    console.log(`[FORGOT] 📧 Calling mail.sendResetCode()...`);
+
     await this.mail.sendResetCode(email, code);
-    console.log(`[FORGOT] ✅ Completed\n`);
-  
+
     return { message: 'If the email exists, a reset code was sent' };
   }
 
   async resetPassword(email: string, code: string, newPassword: string) {
+    email = email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || user.resetCode !== code || !user.resetCodeExpiry || user.resetCodeExpiry < new Date()) {
+    if (
+      !user ||
+      user.resetCode !== code ||
+      !user.resetCodeExpiry ||
+      user.resetCodeExpiry < new Date()
+    ) {
       throw new BadRequestException('Invalid or expired reset code');
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await this.prisma.user.update({
       where: { email },
-      data: { passwordHash, resetCode: null, resetCodeExpiry: null },
+      data: {
+        passwordHash,
+        resetCode: null,
+        resetCodeExpiry: null,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
     });
     return { message: 'Password reset successfully' };
   }

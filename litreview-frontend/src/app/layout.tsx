@@ -1,12 +1,17 @@
-import type { Metadata } from 'next';
-import './globals.css';
+import type { Metadata } from "next";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: 'Literature Review Generator',
-  description: 'AI-assisted academic literature review pipeline',
+  title: "LitReview | Research workspace",
+  description:
+    "Discover literature, review evidence, and draft research papers with an auditable academic workflow.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html lang="en">
       <body>{children}</body>

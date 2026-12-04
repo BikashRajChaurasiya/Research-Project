@@ -15,8 +15,8 @@ export class FilterService {
 
   async runFilters(userId: string, projectId: string) {
     const project = await this.getOwnedProject(userId, projectId);
-    let sources = await this.prisma.source.findMany({ where: { projectId } });
-    const totalRaw = sources.length;
+    const allSources = await this.prisma.source.findMany({ where: { projectId } });
+    const totalRaw = allSources.length;
 
     if (totalRaw === 0) {
       throw new BadRequestException('No sources found — run search/fetch first');
@@ -24,54 +24,38 @@ export class FilterService {
 
     // --- Stage 1: Dedup by DOI ---
     const seenDoi = new Set<string>();
-    const beforeDedup = sources.length;
-    const dedupIds: string[] = [];
-    sources = sources.filter((s) => {
+    const beforeDedup = allSources.length;
+    const deduplicated = allSources.filter((s) => {
       if (!s.doi) return true; // keep sources without DOI, can't dedup them
-      if (seenDoi.has(s.doi)) {
-        dedupIds.push(s.id);
-        return false;
-      }
-      seenDoi.add(s.doi);
+      const normalizedDoi = s.doi.toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').trim();
+      if (seenDoi.has(normalizedDoi)) return false;
+      seenDoi.add(normalizedDoi);
       return true;
     });
-    if (dedupIds.length > 0) {
-      await this.prisma.source.deleteMany({ where: { id: { in: dedupIds } } });
-    }
     await this.prisma.auditLog.create({
       data: {
         projectId,
         stage: 'DEDUP',
         totalBefore: beforeDedup,
-        totalAfter: sources.length,
-        reason: 'Removed duplicate DOI entries',
+        totalAfter: deduplicated.length,
+        reason: 'Duplicate DOI records excluded from this filter pass; original records are retained.',
       },
     });
 
     // --- Stage 2: Year range filter ---
-    const beforeYear = sources.length;
+    const beforeYear = deduplicated.length;
+    const sources = deduplicated.filter((s) => {
+      if (!s.year) return true;
+      return (!project.yearFrom || s.year >= project.yearFrom) && (!project.yearTo || s.year <= project.yearTo);
+    });
     if (project.yearFrom || project.yearTo) {
-      const yearRemoveIds: string[] = [];
-      sources = sources.filter((s) => {
-        if (!s.year) return true; // keep unknown-year sources, don't penalize missing metadata
-        const tooOld = project.yearFrom && s.year < project.yearFrom;
-        const tooNew = project.yearTo && s.year > project.yearTo;
-        if (tooOld || tooNew) {
-          yearRemoveIds.push(s.id);
-          return false;
-        }
-        return true;
-      });
-      if (yearRemoveIds.length > 0) {
-        await this.prisma.source.deleteMany({ where: { id: { in: yearRemoveIds } } });
-      }
       await this.prisma.auditLog.create({
         data: {
           projectId,
           stage: 'YEAR_FILTER',
           totalBefore: beforeYear,
           totalAfter: sources.length,
-          reason: `outside year range ${project.yearFrom ?? 'any'}-${project.yearTo ?? 'any'}`,
+          reason: `Out-of-range records excluded from this filter pass and retained for review (${project.yearFrom ?? 'any'}-${project.yearTo ?? 'any'}).`,
         },
       });
     }
@@ -84,9 +68,9 @@ export class FilterService {
       return { ...s, relevancyScore: score };
     });
 
-    for (const s of scored) {
-      await this.prisma.source.update({ where: { id: s.id }, data: { relevancyScore: s.relevancyScore } });
-    }
+    await this.prisma.$transaction(scored.map((s) =>
+      this.prisma.source.update({ where: { id: s.id }, data: { relevancyScore: s.relevancyScore } }),
+    ));
 
     const beforeRelevancy = scored.length;
     const RELEVANCY_THRESHOLD = 0.05; // adjustable — deliberately low since local TF-similarity scores run lower than true embeddings

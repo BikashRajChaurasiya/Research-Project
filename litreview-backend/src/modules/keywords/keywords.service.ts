@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { CostService } from '../cost/cost.service';
@@ -12,42 +18,83 @@ export class KeywordsService {
   ) {}
 
   private async getOwnedProject(userId: string, projectId: string) {
-    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
-    if (!project || project.isDeleted) throw new NotFoundException('Project not found');
-    if (project.userId !== userId) throw new ForbiddenException('Not your project');
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
+    if (!project || project.isDeleted)
+      throw new NotFoundException('Project not found');
+    if (project.userId !== userId)
+      throw new ForbiddenException('Not your project');
     return project;
   }
 
   async generate(userId: string, projectId: string) {
     const project = await this.getOwnedProject(userId, projectId);
-    const userRecord = await this.prisma.user.findUnique({ where: { id: userId } });
+    const userRecord = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
     const prompt = `Generate 15-20 academic search keywords for the research topic: "${project.topic}".
 Categorize them into exactly these groups: "Core Concepts", "Geography", "Technology", "Demographics".
 Return ONLY valid JSON in this exact shape, no other text:
 {"Core Concepts": ["...", "..."], "Geography": ["...", "..."], "Technology": ["...", "..."], "Demographics": ["...", "..."]}`;
 
     await this.cost.checkBudget(userId, 500); // rough pre-check
-    const result = await this.llm.complete(prompt, userRecord?.openRouterApiKey, userRecord?.preferredModel);
+    const result = await this.llm.complete(
+      prompt,
+      userRecord?.openRouterApiKey,
+      userRecord?.preferredModel,
+    );
     await this.cost.recordUsage(userId, result.estimatedTokens);
 
     let keywords: Record<string, string[]>;
     try {
-      // strip markdown code fences if the model added them
       const cleaned = result.text.replace(/```json|```/g, '').trim();
-      keywords = JSON.parse(cleaned);
+      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+      const groups = [
+        'Core Concepts',
+        'Geography',
+        'Technology',
+        'Demographics',
+      ];
+      if (
+        !parsed ||
+        groups.some(
+          (group) =>
+            !Array.isArray(parsed[group]) ||
+            (parsed[group] as unknown[]).some(
+              (item) => typeof item !== 'string',
+            ),
+        )
+      ) {
+        throw new Error('Unexpected keyword structure');
+      }
+      keywords = Object.fromEntries(
+        groups.map((group) => [
+          group,
+          [
+            ...new Set(
+              (parsed[group] as string[])
+                .map((term) => term.trim())
+                .filter(Boolean),
+            ),
+          ].slice(0, 20),
+        ]),
+      );
+      if (Object.values(keywords).every((terms) => terms.length === 0)) {
+        throw new Error('Model returned no search terms');
+      }
     } catch {
-      // dev-mode stub or malformed response — fall back to a simple structure
-      keywords = {
-        'Core Concepts': [project.topic],
-        Geography: [],
-        Technology: [],
-        Demographics: [],
-      };
+      throw new BadGatewayException(
+        'The AI provider returned invalid keyword data. Please retry or choose another model.',
+      );
     }
 
     await this.prisma.project.update({
       where: { id: projectId },
-      data: { keywordsJson: JSON.stringify(keywords), status: 'KEYWORDS_READY' },
+      data: {
+        keywordsJson: JSON.stringify(keywords),
+        status: 'KEYWORDS_READY',
+      },
     });
 
     return { keywords };
@@ -55,15 +102,48 @@ Return ONLY valid JSON in this exact shape, no other text:
 
   async getKeywords(userId: string, projectId: string) {
     const project = await this.getOwnedProject(userId, projectId);
-    return { keywords: project.keywordsJson ? JSON.parse(project.keywordsJson) : null };
+    return {
+      keywords: project.keywordsJson ? JSON.parse(project.keywordsJson) : null,
+    };
   }
 
-  async updateKeywords(userId: string, projectId: string, keywords: Record<string, string[]>) {
+  async updateKeywords(
+    userId: string,
+    projectId: string,
+    keywords: Record<string, string[]>,
+  ) {
     await this.getOwnedProject(userId, projectId);
+    const groups = ['Core Concepts', 'Geography', 'Technology', 'Demographics'];
+    if (!keywords || typeof keywords !== 'object' || Array.isArray(keywords)) {
+      throw new BadRequestException(
+        'Keywords must be an object of category arrays.',
+      );
+    }
+    for (const group of groups) {
+      const terms = keywords[group];
+      if (
+        !Array.isArray(terms) ||
+        terms.length > 30 ||
+        terms.some(
+          (term) =>
+            typeof term !== 'string' || !term.trim() || term.length > 100,
+        )
+      ) {
+        throw new BadRequestException(
+          `Category "${group}" must contain up to 30 non-empty terms (100 characters max).`,
+        );
+      }
+    }
+    const normalized = Object.fromEntries(
+      groups.map((group) => [
+        group,
+        [...new Set(keywords[group].map((term) => term.trim()))],
+      ]),
+    );
     await this.prisma.project.update({
       where: { id: projectId },
-      data: { keywordsJson: JSON.stringify(keywords) },
+      data: { keywordsJson: JSON.stringify(normalized) },
     });
-    return { keywords };
+    return { keywords: normalized };
   }
 }

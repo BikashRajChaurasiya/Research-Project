@@ -1,13 +1,36 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { api } from '@/lib/api';
-import SiteHeader from '@/components/SiteHeader';
-import SiteFooter from '@/components/SiteFooter';
+import { useCallback, useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { api } from "@/lib/api";
+import SiteHeader from "@/components/SiteHeader";
+import SiteFooter from "@/components/SiteFooter";
+import { errorMessage } from "@/lib/errors";
+
+interface ProjectDetail {
+  id: string;
+  topic: string;
+  status: string;
+  author: string | null;
+  department: string | null;
+  university: string | null;
+  yearFrom: number | null;
+  yearTo: number | null;
+  literatureCount: number;
+  fetchLimit: number | null;
+  keywordsJson: string | null;
+}
+
+interface ReportVersion {
+  id: string;
+  version: number;
+  contentMarkdown: string;
+  createdAt: string;
+  estimatedTokenCost: number | null;
+}
 
 interface Source {
   id: string;
@@ -15,30 +38,50 @@ interface Source {
   authors: string | null;
   year: number | null;
   journal: string | null;
+  doi: string | null;
+  abstract: string | null;
+  origin: string;
+  isOpenAccess: boolean;
   relevancyScore: number | null;
   isFinalKept: boolean;
 }
 
 const STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
-  DRAFT:          { bg: '#f3f4f6', fg: '#4b5563' },
-  KEYWORDS_READY: { bg: '#eff6ff', fg: '#1d4ed8' },
-  FETCHING:       { bg: '#fef3c7', fg: '#92400e' },
-  FILTERED:       { bg: '#e0e7ff', fg: '#3730a3' },
-  REPORT_READY:   { bg: '#ecfdf5', fg: '#065f46' },
-  ARCHIVED:       { bg: '#f3f4f6', fg: '#9ca3af' },
+  DRAFT: { bg: "#f3f4f6", fg: "#4b5563" },
+  KEYWORDS_READY: { bg: "#eff6ff", fg: "#1d4ed8" },
+  FETCHING: { bg: "#fef3c7", fg: "#92400e" },
+  FILTERED: { bg: "#e0e7ff", fg: "#3730a3" },
+  REPORT_READY: { bg: "#ecfdf5", fg: "#065f46" },
+  ARCHIVED: { bg: "#f3f4f6", fg: "#9ca3af" },
 };
 
 export default function ProjectPage() {
-  const params = useParams();
+  const params = useParams<{ id: string }>();
   const router = useRouter();
-  const projectId = params.id as string;
+  const projectId = params.id;
 
-  const [project, setProject] = useState<any>(null);
-  const [keywords, setKeywords] = useState<Record<string, string[]> | null>(null);
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [loadingProject, setLoadingProject] = useState(true);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [detailsDraft, setDetailsDraft] = useState({
+    topic: "",
+    author: "",
+    department: "",
+    university: "",
+    yearFrom: "",
+    yearTo: "",
+    literatureCount: 20,
+  });
+  const [keywords, setKeywords] = useState<Record<string, string[]> | null>(
+    null,
+  );
   const [sources, setSources] = useState<Source[] | null>(null);
-  const [report, setReport] = useState<any>(null);
+  const [report, setReport] = useState<ReportVersion | null>(null);
+  const [reportVersions, setReportVersions] = useState<ReportVersion[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [updatingSourceId, setUpdatingSourceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Keyword edit mode
   const [editingKeywords, setEditingKeywords] = useState(false);
@@ -50,51 +93,59 @@ export default function ProjectPage() {
 
   // Manual add
   const [showManualAdd, setShowManualAdd] = useState(false);
-  const [manualTitle, setManualTitle] = useState('');
-  const [manualAuthors, setManualAuthors] = useState('');
-  const [manualYear, setManualYear] = useState('');
-  const [manualDoi, setManualDoi] = useState('');
-  const [manualAbstract, setManualAbstract] = useState('');
-  const [pasteText, setPasteText] = useState('');
+  const [manualTitle, setManualTitle] = useState("");
+  const [manualAuthors, setManualAuthors] = useState("");
+  const [manualYear, setManualYear] = useState("");
+  const [manualDoi, setManualDoi] = useState("");
+  const [manualAbstract, setManualAbstract] = useState("");
+  const [pasteText, setPasteText] = useState("");
 
-  async function loadAll() {
+  const loadAll = useCallback(async () => {
+    setError(null);
+    setLoadingProject(true);
     try {
       const p = await api.getProject(projectId);
       setProject(p);
       if (p.keywordsJson) setKeywords(JSON.parse(p.keywordsJson));
       setFetchLimitBuffer(p.fetchLimit ?? 100);
 
-      if (['FETCHING', 'FILTERED', 'REPORT_READY'].includes(p.status)) {
-        try {
-          const triage = await api.getTriage(projectId);
-          setSources(triage);
-        } catch {}
-      }
-    } catch (err: any) {
-      if (err.message.includes('401')) router.push('/login');
-      else setError(err.message);
+      const triage = await api.getTriage(projectId);
+      setSources(triage);
+      const [latest, versions] = await Promise.all([
+        api.getLatestReport(projectId).catch(() => null),
+        api.listReportVersions(projectId).catch(() => []),
+      ]);
+      setReport(latest);
+      setReportVersions(versions);
+    } catch (err: unknown) {
+      const message = errorMessage(err);
+      if (/401|unauthorized/i.test(message)) router.push("/login");
+      else setError(message);
+    } finally {
+      setLoadingProject(false);
     }
-  }
+  }, [projectId, router]);
 
   useEffect(() => {
-    loadAll();
-  }, [projectId]);
+    void Promise.resolve().then(loadAll);
+  }, [loadAll]);
 
-  async function run(action: string, fn: () => Promise<any>) {
+  async function run(action: string, fn: () => Promise<unknown>) {
     setBusy(action);
     setError(null);
+    setNotice(null);
     try {
       await fn();
       await loadAll();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     } finally {
       setBusy(null);
     }
   }
 
   async function handleGenerateKeywords() {
-    await run('keywords', async () => {
+    await run("keywords", async () => {
       const res = await api.generateKeywords(projectId);
       setKeywords(res.keywords);
       setEditingKeywords(false);
@@ -102,43 +153,72 @@ export default function ProjectPage() {
   }
 
   async function handleSaveKeywords() {
-    setBusy('saveKeywords');
+    setBusy("saveKeywords");
     setError(null);
     try {
       await api.updateKeywords(projectId, editBuffer);
       setKeywords(editBuffer);
       setEditingKeywords(false);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     } finally {
       setBusy(null);
     }
   }
 
   async function handleSaveFetchLimit() {
-    setBusy('saveFetchLimit');
+    setBusy("saveFetchLimit");
     setError(null);
     try {
       // Adjust the api method name if yours differs
       await api.updateProject(projectId, { fetchLimit: fetchLimitBuffer });
-      setProject({ ...project, fetchLimit: fetchLimitBuffer });
+      setProject((current) =>
+        current ? { ...current, fetchLimit: fetchLimitBuffer } : current,
+      );
       setEditingFetchLimit(false);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     } finally {
       setBusy(null);
     }
   }
 
+  async function handleSaveDetails(event: React.FormEvent) {
+    event.preventDefault();
+    await run("saveDetails", async () => {
+      await api.updateProject(projectId, {
+        topic: detailsDraft.topic.trim(),
+        author: detailsDraft.author.trim() || undefined,
+        department: detailsDraft.department.trim() || undefined,
+        university: detailsDraft.university.trim() || undefined,
+        yearFrom: detailsDraft.yearFrom ? Number(detailsDraft.yearFrom) : null,
+        yearTo: detailsDraft.yearTo ? Number(detailsDraft.yearTo) : null,
+        literatureCount: detailsDraft.literatureCount,
+      });
+      setEditingDetails(false);
+      setNotice(
+        "Project details saved. Rerun search and filters if you changed the topic or year range.",
+      );
+    });
+  }
+
   async function handleSearch() {
-    await run('search', () => api.fetchPapers(projectId));
+    await run("search", async () => {
+      const result = await api.fetchPapers(projectId);
+      setNotice(
+        `OpenAlex added ${result.fetched} records${result.failedQueries ? `; ${result.failedQueries} search queries were unavailable` : ""}.`,
+      );
+    });
   }
 
   async function handleFilter() {
-    await run('filter', async () => {
-      await api.runFilter(projectId);
+    await run("filter", async () => {
+      const summary = await api.runFilter(projectId);
       const triage = await api.getTriage(projectId);
       setSources(triage);
+      setNotice(
+        `Filtering complete: ${summary.finalKept} sources selected from ${summary.totalRawFetched} records. No records were deleted.`,
+      );
     });
   }
 
@@ -146,18 +226,26 @@ export default function ProjectPage() {
     try {
       const triage = await api.getTriage(projectId);
       setSources(triage);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     }
   }
 
   async function toggleKeep(sourceId: string, current: boolean) {
-    await api.updateTriage(projectId, sourceId, !current);
-    loadTriage();
+    setUpdatingSourceId(sourceId);
+    setError(null);
+    try {
+      await api.updateTriage(projectId, sourceId, !current);
+      await loadTriage();
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setUpdatingSourceId(null);
+    }
   }
 
   async function handleGenerateReport() {
-    await run('report', async () => {
+    await run("report", async () => {
       const res = await api.generateReport(projectId);
       setReport(res);
     });
@@ -165,47 +253,51 @@ export default function ProjectPage() {
 
   async function handleManualAdd(e: React.FormEvent) {
     e.preventDefault();
-    await run('manualAdd', async () => {
-      await api.importSourceManual(projectId, {
+    await run("manualAdd", async () => {
+      const result = await api.importSourceManual(projectId, {
         title: manualTitle,
         authors: manualAuthors || undefined,
         year: manualYear ? Number(manualYear) : undefined,
         doi: manualDoi || undefined,
         abstract: manualAbstract || undefined,
       });
-      setManualTitle('');
-      setManualAuthors('');
-      setManualYear('');
-      setManualDoi('');
-      setManualAbstract('');
+      setManualTitle("");
+      setManualAuthors("");
+      setManualYear("");
+      setManualDoi("");
+      setManualAbstract("");
+      setNotice(`Added ${result.imported} source.`);
       loadTriage();
     });
   }
 
   async function handlePasteImport() {
-    await run('pasteImport', async () => {
-      await api.importSourcesFromText(projectId, pasteText);
-      setPasteText('');
+    await run("pasteImport", async () => {
+      const result = await api.importSourcesFromText(projectId, pasteText);
+      setPasteText("");
+      setNotice(`Imported ${result.imported} sources from the pasted text.`);
       loadTriage();
     });
   }
 
   async function handleDownloadDocx() {
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(api.exportDocxUrl(projectId), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error('Download failed');
-      const blob = await res.blob();
+      const blob = (await api.downloadReport(
+        projectId,
+        report?.version,
+      )) as Blob;
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
+      const link = document.createElement("a");
       link.href = url;
-      link.download = `${project.topic.slice(0, 40)}.docx`;
+      const safeTopic = (project?.topic ?? "research-paper")
+        .replace(/[^a-z0-9]+/gi, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 48);
+      link.download = `${safeTopic || "research-paper"}-v${report?.version ?? "latest"}.docx`;
       link.click();
-      URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setError(err.message);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     }
   }
 
@@ -215,7 +307,28 @@ export default function ProjectPage() {
       <div className="min-h-screen flex flex-col">
         <SiteHeader isAuthenticated />
         <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-10">
-          <p style={{ color: '#6b7280' }}>Loading project…</p>
+          {loadingProject ? (
+            <p style={{ color: "#6b7280" }}>Loading project…</p>
+          ) : (
+            <div className="card p-6">
+              <h1 className="text-xl mb-2">Project unavailable</h1>
+              <p className="text-sm mb-4" style={{ color: "#6b7280" }}>
+                {error || "This project could not be loaded."}
+              </p>
+              <div className="flex gap-2">
+                <button className="btn-secondary" onClick={loadAll}>
+                  Try again
+                </button>
+                <Link
+                  href="/"
+                  className="btn-primary"
+                  style={{ textDecoration: "none" }}
+                >
+                  Back to projects
+                </Link>
+              </div>
+            </div>
+          )}
         </main>
         <SiteFooter />
       </div>
@@ -226,7 +339,7 @@ export default function ProjectPage() {
   const statusColors = STATUS_COLORS[project.status] ?? STATUS_COLORS.DRAFT;
   const hasKeywords = !!keywords && Object.keys(keywords).length > 0;
   const hasSources = !!sources && sources.length > 0;
-  const hasReport = project.status === 'REPORT_READY';
+  const hasReport = !!report;
   const fetchLimit = project.fetchLimit ?? 100;
 
   return (
@@ -237,17 +350,43 @@ export default function ProjectPage() {
         <Link
           href="/"
           className="text-sm inline-flex items-center gap-1 mb-4 hover:opacity-80"
-          style={{ color: '#6b7280' }}
+          style={{ color: "#6b7280" }}
         >
           ← All projects
         </Link>
 
         {/* ── Title block ── */}
         <div className="mb-8">
-          <h1 className="text-2xl font-semibold tracking-tight mb-2">{project.topic}</h1>
-          <div className="flex flex-wrap items-center gap-3 text-sm" style={{ color: '#6b7280' }}>
+          <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {project.topic}
+            </h1>
+            <button
+              className="btn-secondary text-sm"
+              onClick={() => {
+                setDetailsDraft({
+                  topic: project.topic,
+                  author: project.author ?? "",
+                  department: project.department ?? "",
+                  university: project.university ?? "",
+                  yearFrom: project.yearFrom?.toString() ?? "",
+                  yearTo: project.yearTo?.toString() ?? "",
+                  literatureCount: project.literatureCount,
+                });
+                setEditingDetails((current) => !current);
+              }}
+            >
+              {editingDetails
+                ? "Close project settings"
+                : "Edit project settings"}
+            </button>
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-3 text-sm"
+            style={{ color: "#6b7280" }}
+          >
             <span>
-              {project.yearFrom ?? '—'}–{project.yearTo ?? '—'}
+              {project.yearFrom ?? "—"}–{project.yearTo ?? "—"}
             </span>
             <span>·</span>
             <span>fetch up to {fetchLimit}</span>
@@ -265,18 +404,140 @@ export default function ProjectPage() {
               className="text-xs font-medium px-2 py-0.5 rounded-full"
               style={{ background: statusColors.bg, color: statusColors.fg }}
             >
-              {project.status.replace(/_/g, ' ')}
+              {project.status.replace(/_/g, " ")}
             </span>
           </div>
         </div>
 
+        {editingDetails && (
+          <form
+            onSubmit={handleSaveDetails}
+            className="card p-5 mb-6 flex flex-col gap-3"
+          >
+            <h2 className="text-lg">Project settings</h2>
+            <input
+              value={detailsDraft.topic}
+              minLength={3}
+              maxLength={500}
+              required
+              onChange={(event) =>
+                setDetailsDraft({ ...detailsDraft, topic: event.target.value })
+              }
+              aria-label="Research topic"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                value={detailsDraft.author}
+                maxLength={150}
+                placeholder="Author"
+                onChange={(event) =>
+                  setDetailsDraft({
+                    ...detailsDraft,
+                    author: event.target.value,
+                  })
+                }
+              />
+              <input
+                value={detailsDraft.department}
+                maxLength={150}
+                placeholder="Department"
+                onChange={(event) =>
+                  setDetailsDraft({
+                    ...detailsDraft,
+                    department: event.target.value,
+                  })
+                }
+              />
+              <input
+                value={detailsDraft.university}
+                maxLength={200}
+                placeholder="University"
+                onChange={(event) =>
+                  setDetailsDraft({
+                    ...detailsDraft,
+                    university: event.target.value,
+                  })
+                }
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="text-sm flex flex-col gap-1">
+                From year
+                <input
+                  type="number"
+                  min={1900}
+                  max={detailsDraft.yearTo || new Date().getFullYear() + 2}
+                  value={detailsDraft.yearFrom}
+                  onChange={(event) =>
+                    setDetailsDraft({
+                      ...detailsDraft,
+                      yearFrom: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label className="text-sm flex flex-col gap-1">
+                To year
+                <input
+                  type="number"
+                  min={detailsDraft.yearFrom || 1900}
+                  max={new Date().getFullYear() + 2}
+                  value={detailsDraft.yearTo}
+                  onChange={(event) =>
+                    setDetailsDraft({
+                      ...detailsDraft,
+                      yearTo: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label className="text-sm flex flex-col gap-1">
+                Target sources
+                <input
+                  type="number"
+                  min={5}
+                  max={100}
+                  value={detailsDraft.literatureCount}
+                  onChange={(event) =>
+                    setDetailsDraft({
+                      ...detailsDraft,
+                      literatureCount: Number(event.target.value),
+                    })
+                  }
+                />
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <button className="btn-primary" disabled={busy === "saveDetails"}>
+                {busy === "saveDetails" ? "Saving…" : "Save settings"}
+              </button>
+              <button
+                className="btn-secondary"
+                type="button"
+                onClick={() => setEditingDetails(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
         {error && (
           <div
             className="mb-6 p-3 rounded-md text-sm"
-            style={{ background: '#fef2f2', color: 'var(--danger, #b91c1c)' }}
+            style={{ background: "#fef2f2", color: "var(--danger, #b91c1c)" }}
           >
             {error}
           </div>
+        )}
+        {notice && (
+          <p
+            className="mb-6 rounded p-3 text-sm"
+            role="status"
+            style={{ background: "#ecfdf5", color: "#065f46" }}
+          >
+            {notice}
+          </p>
         )}
 
         <div className="flex flex-col gap-4">
@@ -284,21 +545,21 @@ export default function ProjectPage() {
           <StepCard
             number={1}
             title="Keywords"
-            description="AI-generated search terms for Semantic Scholar. Edit as needed."
+            description="AI-generated search terms for OpenAlex. Edit as needed."
             done={hasKeywords}
-            active={project.status === 'DRAFT'}
+            active={project.status === "DRAFT"}
           >
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
               <button
-                className={hasKeywords ? 'btn-secondary' : 'btn-primary'}
+                className={hasKeywords ? "btn-secondary" : "btn-primary"}
                 onClick={handleGenerateKeywords}
-                disabled={busy === 'keywords'}
+                disabled={busy === "keywords"}
               >
-                {busy === 'keywords'
-                  ? 'Generating…'
+                {busy === "keywords"
+                  ? "Generating…"
                   : hasKeywords
-                  ? 'Regenerate keywords'
-                  : 'Generate keywords'}
+                    ? "Regenerate keywords"
+                    : "Generate keywords"}
               </button>
 
               {keywords && !editingKeywords && (
@@ -318,16 +579,16 @@ export default function ProjectPage() {
                   <button
                     className="btn-secondary text-sm"
                     onClick={() => setEditingKeywords(false)}
-                    disabled={busy === 'saveKeywords'}
+                    disabled={busy === "saveKeywords"}
                   >
                     Cancel
                   </button>
                   <button
                     className="btn-primary text-sm"
                     onClick={handleSaveKeywords}
-                    disabled={busy === 'saveKeywords'}
+                    disabled={busy === "saveKeywords"}
                   >
-                    {busy === 'saveKeywords' ? 'Saving…' : 'Save changes'}
+                    {busy === "saveKeywords" ? "Saving…" : "Save changes"}
                   </button>
                 </div>
               )}
@@ -340,7 +601,7 @@ export default function ProjectPage() {
                   <div key={category}>
                     <p
                       className="text-xs uppercase tracking-wide font-medium mb-2"
-                      style={{ color: '#6b7280' }}
+                      style={{ color: "#6b7280" }}
                     >
                       {category}
                     </p>
@@ -349,7 +610,7 @@ export default function ProjectPage() {
                         <span
                           key={i}
                           className="text-xs px-2 py-1 rounded-full"
-                          style={{ background: '#eef2ff', color: '#3730a3' }}
+                          style={{ background: "#eef2ff", color: "#3730a3" }}
                         >
                           {t}
                         </span>
@@ -367,14 +628,17 @@ export default function ProjectPage() {
                   <div key={category}>
                     <p
                       className="text-xs uppercase tracking-wide font-medium mb-2"
-                      style={{ color: '#6b7280' }}
+                      style={{ color: "#6b7280" }}
                     >
                       {category}
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 mb-2">
                       {terms.length === 0 && (
-                        <span className="text-xs italic" style={{ color: '#9ca3af' }}>
+                        <span
+                          className="text-xs italic"
+                          style={{ color: "#9ca3af" }}
+                        >
                           (no keywords in this category)
                         </span>
                       )}
@@ -382,14 +646,16 @@ export default function ProjectPage() {
                         <span
                           key={i}
                           className="text-xs px-2 py-1 rounded-full inline-flex items-center gap-1.5"
-                          style={{ background: '#eef2ff', color: '#3730a3' }}
+                          style={{ background: "#eef2ff", color: "#3730a3" }}
                         >
                           {t}
                           <button
                             type="button"
                             onClick={() => {
                               const copy = { ...editBuffer };
-                              copy[category] = terms.filter((_, idx) => idx !== i);
+                              copy[category] = terms.filter(
+                                (_, idx) => idx !== i,
+                              );
                               setEditBuffer(copy);
                             }}
                             className="hover:opacity-60 font-bold text-sm"
@@ -407,20 +673,22 @@ export default function ProjectPage() {
                       type="text"
                       placeholder={`Add ${category.toLowerCase()} keyword… (press Enter)`}
                       className="w-full text-sm p-2 border rounded"
-                      style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                      style={{ borderColor: "var(--border, #e5e7eb)" }}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                        if (e.key === "Enter") {
                           e.preventDefault();
-                          const val = (e.currentTarget as HTMLInputElement).value.trim();
+                          const val = (
+                            e.currentTarget as HTMLInputElement
+                          ).value.trim();
                           if (!val) return;
                           if (terms.includes(val)) {
-                            (e.currentTarget as HTMLInputElement).value = '';
+                            (e.currentTarget as HTMLInputElement).value = "";
                             return;
                           }
                           const copy = { ...editBuffer };
                           copy[category] = [...terms, val];
                           setEditBuffer(copy);
-                          (e.currentTarget as HTMLInputElement).value = '';
+                          (e.currentTarget as HTMLInputElement).value = "";
                         }
                       }}
                     />
@@ -430,7 +698,7 @@ export default function ProjectPage() {
             )}
 
             {!keywords && (
-              <p className="text-sm" style={{ color: '#6b7280' }}>
+              <p className="text-sm" style={{ color: "#6b7280" }}>
                 Click &quot;Generate keywords&quot; to get started.
               </p>
             )}
@@ -440,13 +708,13 @@ export default function ProjectPage() {
           <StepCard
             number={2}
             title="Search papers"
-            description="Fetch from Semantic Scholar using the keywords above."
+            description="Fetch scholarly records from OpenAlex using the keywords above."
             active={hasKeywords && !hasSources}
           >
             {/* Fetch limit row */}
             <div
               className="flex items-center gap-3 mb-4 flex-wrap p-3 rounded-md"
-              style={{ background: '#f9fafb' }}
+              style={{ background: "#f9fafb" }}
             >
               <span className="text-sm font-medium">Fetch limit:</span>
 
@@ -454,13 +722,13 @@ export default function ProjectPage() {
                 <>
                   <span
                     className="text-sm font-semibold"
-                    style={{ color: 'var(--petrol)' }}
+                    style={{ color: "var(--petrol)" }}
                   >
                     {fetchLimit} papers
                   </span>
                   <button
                     className="text-xs hover:underline"
-                    style={{ color: 'var(--petrol)' }}
+                    style={{ color: "var(--petrol)" }}
                     onClick={() => {
                       setFetchLimitBuffer(fetchLimit);
                       setEditingFetchLimit(true);
@@ -476,24 +744,26 @@ export default function ProjectPage() {
                     min={20}
                     max={100}
                     value={fetchLimitBuffer}
-                    onChange={(e) => setFetchLimitBuffer(Number(e.target.value))}
+                    onChange={(e) =>
+                      setFetchLimitBuffer(Number(e.target.value))
+                    }
                     className="w-24 text-sm p-1 border rounded"
-                    style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                    style={{ borderColor: "var(--border, #e5e7eb)" }}
                   />
-                  <span className="text-xs" style={{ color: '#6b7280' }}>
+                  <span className="text-xs" style={{ color: "#6b7280" }}>
                     (20–100)
                   </span>
                   <button
                     className="btn-primary text-xs"
                     onClick={handleSaveFetchLimit}
-                    disabled={busy === 'saveFetchLimit'}
+                    disabled={busy === "saveFetchLimit"}
                   >
-                    {busy === 'saveFetchLimit' ? 'Saving…' : 'Save'}
+                    {busy === "saveFetchLimit" ? "Saving…" : "Save"}
                   </button>
                   <button
                     className="btn-secondary text-xs"
                     onClick={() => setEditingFetchLimit(false)}
-                    disabled={busy === 'saveFetchLimit'}
+                    disabled={busy === "saveFetchLimit"}
                   >
                     Cancel
                   </button>
@@ -505,22 +775,25 @@ export default function ProjectPage() {
               <button
                 className="btn-primary"
                 onClick={handleSearch}
-                disabled={busy === 'search' || !hasKeywords}
-                title={!hasKeywords ? 'Generate keywords first' : ''}
+                disabled={busy === "search" || !hasKeywords}
+                title={!hasKeywords ? "Generate keywords first" : ""}
               >
-                {busy === 'search' ? 'Fetching…' : 'Fetch papers'}
+                {busy === "search" ? "Fetching…" : "Fetch papers"}
               </button>
               {!hasKeywords && (
-                <span className="text-sm" style={{ color: '#6b7280' }}>
+                <span className="text-sm" style={{ color: "#6b7280" }}>
                   Generate keywords first.
                 </span>
               )}
             </div>
 
-            <details className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border, #e5e7eb)' }}>
+            <details
+              className="mt-4 border-t pt-4"
+              style={{ borderColor: "var(--border, #e5e7eb)" }}
+            >
               <summary
                 className="cursor-pointer text-sm font-medium select-none"
-                style={{ color: 'var(--petrol)' }}
+                style={{ color: "var(--petrol)" }}
               >
                 Add your own sources (optional)
               </summary>
@@ -530,14 +803,14 @@ export default function ProjectPage() {
                   className="btn-secondary w-fit text-sm"
                   onClick={() => setShowManualAdd((s) => !s)}
                 >
-                  {showManualAdd ? 'Close manual add' : '+ Add manually'}
+                  {showManualAdd ? "Close manual add" : "+ Add manually"}
                 </button>
 
                 {showManualAdd && (
                   <form
                     onSubmit={handleManualAdd}
                     className="flex flex-col gap-2 p-4 rounded-md"
-                    style={{ background: '#f9fafb' }}
+                    style={{ background: "#f9fafb" }}
                   >
                     <input
                       type="text"
@@ -572,21 +845,22 @@ export default function ProjectPage() {
                       onChange={(e) => setManualAbstract(e.target.value)}
                       rows={2}
                       className="p-2 border rounded"
-                      style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                      style={{ borderColor: "var(--border, #e5e7eb)" }}
                     />
                     <button
                       type="submit"
                       className="btn-primary w-fit"
-                      disabled={busy === 'manualAdd'}
+                      disabled={busy === "manualAdd"}
                     >
-                      {busy === 'manualAdd' ? 'Adding…' : 'Add source'}
+                      {busy === "manualAdd" ? "Adding…" : "Add source"}
                     </button>
                   </form>
                 )}
 
                 <div>
-                  <p className="text-sm mb-2" style={{ color: '#6b7280' }}>
-                    Or paste a whole reference list / matrix — AI will extract each entry:
+                  <p className="text-sm mb-2" style={{ color: "#6b7280" }}>
+                    Or paste a whole reference list / matrix — AI will extract
+                    each entry:
                   </p>
                   <textarea
                     placeholder="Paste your existing literature matrix or reference list here..."
@@ -594,14 +868,16 @@ export default function ProjectPage() {
                     onChange={(e) => setPasteText(e.target.value)}
                     rows={4}
                     className="w-full p-2 border rounded mb-2"
-                    style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                    style={{ borderColor: "var(--border, #e5e7eb)" }}
                   />
                   <button
                     className="btn-secondary"
                     onClick={handlePasteImport}
-                    disabled={busy === 'pasteImport' || !pasteText}
+                    disabled={busy === "pasteImport" || !pasteText}
                   >
-                    {busy === 'pasteImport' ? 'Importing…' : 'Import from pasted text'}
+                    {busy === "pasteImport"
+                      ? "Importing…"
+                      : "Import from pasted text"}
                   </button>
                 </div>
               </div>
@@ -612,7 +888,7 @@ export default function ProjectPage() {
           <StepCard
             number={3}
             title="Filter & review"
-            description="Dedup, year filter, and open-access check — then review the list."
+            description="Screen duplicate DOIs and publication years, rank by local text similarity, then review each record."
             active={hasSources}
             done={keptCount > 0}
           >
@@ -623,55 +899,96 @@ export default function ProjectPage() {
               <button
                 className="btn-primary"
                 onClick={handleFilter}
-                disabled={busy === 'filter'}
+                disabled={busy === "filter"}
               >
-                {busy === 'filter' ? 'Filtering…' : 'Run filters'}
+                {busy === "filter" ? "Filtering…" : "Run filters"}
               </button>
             </div>
 
             {sources && sources.length > 0 && (
               <>
-                <p className="text-sm mb-3" style={{ color: '#6b7280' }}>
-                  <span className="font-medium" style={{ color: 'var(--petrol)' }}>
+                <p className="text-sm mb-3" style={{ color: "#6b7280" }}>
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--petrol)" }}
+                  >
                     {keptCount}
-                  </span>{' '}
+                  </span>{" "}
                   of {sources.length} sources kept
                 </p>
                 <div
                   className="flex flex-col gap-1 max-h-96 overflow-y-auto rounded-md border"
-                  style={{ borderColor: 'var(--border, #e5e7eb)' }}
+                  style={{ borderColor: "var(--border, #e5e7eb)" }}
                 >
                   {sources.map((s) => (
-                    <label
+                    <div
                       key={s.id}
-                      className="flex items-start gap-3 text-sm p-3 cursor-pointer transition-colors hover:bg-[#f9fafb]"
+                      className="flex items-start gap-3 text-sm p-3 transition-colors hover:bg-[#f9fafb]"
                       style={{
-                        background: s.isFinalKept ? '#f0f7f6' : 'transparent',
-                        borderBottom: '1px solid var(--border, #f3f4f6)',
+                        background: s.isFinalKept ? "#f0f7f6" : "transparent",
+                        borderBottom: "1px solid var(--border, #f3f4f6)",
                       }}
                     >
-                      <input
-                        type="checkbox"
-                        checked={s.isFinalKept}
-                        onChange={() => toggleKeep(s.id, s.isFinalKept)}
-                        className="mt-1 shrink-0"
-                      />
+                      <label className="mt-1 shrink-0 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={s.isFinalKept}
+                          onChange={() => toggleKeep(s.id, s.isFinalKept)}
+                          aria-label={`${s.isFinalKept ? "Exclude" : "Include"} ${s.title}`}
+                          disabled={updatingSourceId === s.id}
+                        />
+                      </label>
                       <div className="flex-1 min-w-0">
                         <p className="font-medium leading-snug">{s.title}</p>
-                        <p className="text-xs mt-1" style={{ color: '#9ca3af' }}>
-                          {s.authors || 'Unknown authors'} · {s.year ?? 'n.d.'} · score{' '}
-                          {s.relevancyScore?.toFixed(2) ?? '—'}
+                        <p
+                          className="text-xs mt-1"
+                          style={{ color: "#9ca3af" }}
+                        >
+                          {s.authors || "Unknown authors"} · {s.year ?? "n.d."}{" "}
+                          · score {s.relevancyScore?.toFixed(2) ?? "—"}
                           {s.journal && ` · ${s.journal}`}
+                          {s.origin === "MANUAL_IMPORT" &&
+                            " · manually imported"}
+                          {s.isOpenAccess && " · open access"}
                         </p>
+                        <div className="flex items-center gap-4 mt-2">
+                          {s.doi && (
+                            <a
+                              href={`https://doi.org/${s.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs hover:underline"
+                              style={{ color: "var(--petrol)" }}
+                            >
+                              DOI ↗
+                            </a>
+                          )}
+                          {s.abstract && (
+                            <details className="text-xs">
+                              <summary
+                                className="cursor-pointer"
+                                style={{ color: "#6b7280" }}
+                              >
+                                Abstract / summary
+                              </summary>
+                              <p
+                                className="mt-2 leading-relaxed"
+                                style={{ color: "#4b5563" }}
+                              >
+                                {s.abstract}
+                              </p>
+                            </details>
+                          )}
+                        </div>
                       </div>
-                    </label>
+                    </div>
                   ))}
                 </div>
               </>
             )}
 
             {(!sources || sources.length === 0) && (
-              <p className="text-sm" style={{ color: '#6b7280' }}>
+              <p className="text-sm" style={{ color: "#6b7280" }}>
                 No sources yet — fetch or import papers above, then run filters.
               </p>
             )}
@@ -689,13 +1006,13 @@ export default function ProjectPage() {
               <button
                 className="btn-primary"
                 onClick={handleGenerateReport}
-                disabled={busy === 'report' || keptCount === 0}
+                disabled={busy === "report" || keptCount === 0}
               >
-                {busy === 'report'
-                  ? 'Writing…'
+                {busy === "report"
+                  ? "Writing…"
                   : hasReport
-                  ? 'Regenerate report'
-                  : 'Generate report'}
+                    ? "Regenerate report"
+                    : "Generate report"}
               </button>
               {hasReport && (
                 <button className="btn-secondary" onClick={handleDownloadDocx}>
@@ -704,8 +1021,35 @@ export default function ProjectPage() {
               )}
             </div>
 
+            {reportVersions.length > 1 && (
+              <label
+                className="flex items-center gap-2 text-sm mb-3"
+                style={{ color: "#6b7280" }}
+              >
+                Version history
+                <select
+                  className="border rounded px-2 py-1"
+                  style={{ borderColor: "var(--border, #e5e7eb)" }}
+                  value={report?.id ?? ""}
+                  onChange={(event) => {
+                    const selected = reportVersions.find(
+                      (version) => version.id === event.target.value,
+                    );
+                    if (selected) setReport(selected);
+                  }}
+                >
+                  {reportVersions.map((version) => (
+                    <option key={version.id} value={version.id}>
+                      Version {version.version} ·{" "}
+                      {new Date(version.createdAt).toLocaleString()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {keptCount === 0 && (
-              <p className="text-sm" style={{ color: '#6b7280' }}>
+              <p className="text-sm" style={{ color: "#6b7280" }}>
                 Filter and keep sources first.
               </p>
             )}
@@ -714,13 +1058,17 @@ export default function ProjectPage() {
               <>
                 <div
                   className="text-xs p-2 rounded mb-3"
-                  style={{ background: '#fef3c7', color: '#92400e' }}
+                  style={{ background: "#fef3c7", color: "#92400e" }}
                 >
-                  ⚠️ AI-generated draft — verify all citations before submission.
+                  ⚠️ AI-generated draft — verify all citations before
+                  submission.
                 </div>
                 <div
-                  className="prose prose-sm max-w-none p-5 rounded-md mt-3 max-h-[500px] overflow-y-auto"
-                  style={{ background: '#fafafa', border: '1px solid var(--border, #e5e7eb)' }}
+                  className="markdown-content max-w-none p-5 rounded-md mt-3 max-h-[500px] overflow-y-auto"
+                  style={{
+                    background: "#fafafa",
+                    border: "1px solid var(--border, #e5e7eb)",
+                  }}
                 >
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {report.contentMarkdown}
@@ -733,10 +1081,18 @@ export default function ProjectPage() {
 
         {/* Bottom actions */}
         <div className="flex gap-2 mt-8">
-          <Link href="/settings" className="btn-secondary" style={{ textDecoration: 'none' }}>
+          <Link
+            href="/settings"
+            className="btn-secondary"
+            style={{ textDecoration: "none" }}
+          >
             AI settings
           </Link>
-          <Link href="/" className="btn-secondary" style={{ textDecoration: 'none' }}>
+          <Link
+            href="/"
+            className="btn-secondary"
+            style={{ textDecoration: "none" }}
+          >
             All projects
           </Link>
         </div>
@@ -767,20 +1123,23 @@ function StepCard({
     <section
       className="card p-5 border transition-all"
       style={{
-        borderColor: active && !done ? 'var(--petrol)' : 'var(--border, #e5e7eb)',
+        borderColor:
+          active && !done ? "var(--petrol)" : "var(--border, #e5e7eb)",
       }}
     >
       <div className="flex items-start gap-3 mb-4">
         <div
           className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold text-white shrink-0"
-          style={{ background: done ? '#059669' : active ? 'var(--petrol)' : '#9ca3af' }}
+          style={{
+            background: done ? "#059669" : active ? "var(--petrol)" : "#9ca3af",
+          }}
         >
-          {done ? '✓' : number}
+          {done ? "✓" : number}
         </div>
         <div className="flex-1">
           <h2 className="font-medium">{title}</h2>
           {description && (
-            <p className="text-sm mt-0.5" style={{ color: '#6b7280' }}>
+            <p className="text-sm mt-0.5" style={{ color: "#6b7280" }}>
               {description}
             </p>
           )}

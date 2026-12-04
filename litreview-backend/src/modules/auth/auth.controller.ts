@@ -1,8 +1,11 @@
-import { Body, Controller, Post, Get, Query } from '@nestjs/common';
+import { Body, Controller, Post, Get, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { LoginDto } from './dto/login.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { EmailDto } from './dto/email.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -18,9 +21,26 @@ export class AuthController {
     return this.authService.verifyEmail(dto);
   }
 
+  @Post('resend-verification')
+  resendVerification(@Body() body: EmailDto) {
+    return this.authService.resendVerification(body.email);
+  }
+
   @Get('verify-email-link')
-  verifyEmailLink(@Query('email') email: string, @Query('code') code: string) {
-    return this.authService.verifyEmailByLink(email, code);
+  async verifyEmailLink(
+    @Query('email') email: string,
+    @Query('code') code: string,
+    @Res() response: Response,
+  ) {
+    const frontendUrl =
+      process.env.FRONTEND_URL?.split(',')[0]?.trim() ||
+      'http://localhost:3004';
+    try {
+      await this.authService.verifyEmailByLink(email, code);
+      return response.redirect(`${frontendUrl}/login?verified=1`);
+    } catch {
+      return response.redirect(`${frontendUrl}/login?verified=0`);
+    }
   }
 
   @Post('login')
@@ -29,12 +49,16 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  forgotPassword(@Body('email') email: string) {
-    return this.authService.forgotPassword(email);
+  forgotPassword(@Body() body: EmailDto) {
+    return this.authService.forgotPassword(body.email);
   }
 
   @Post('reset-password')
-  resetPassword(@Body() body: { email: string; code: string; newPassword: string }) {
-    return this.authService.resetPassword(body.email, body.code, body.newPassword);
+  resetPassword(@Body() body: ResetPasswordDto) {
+    return this.authService.resetPassword(
+      body.email,
+      body.code,
+      body.newPassword,
+    );
   }
 }
