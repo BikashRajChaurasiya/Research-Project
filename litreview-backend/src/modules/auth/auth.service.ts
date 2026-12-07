@@ -36,7 +36,7 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const code = generateCode();
 
-    let user;
+    let user: { id: string };
     try {
       user = await this.prisma.user.create({
         data: {
@@ -65,7 +65,10 @@ export class AuthService {
     } catch (error) {
       // Keep the unverified account so delivery can be retried via
       // /auth/resend-verification. Never delete data because email is down.
-      this.logger.error(`Verification email delivery failed for ${email}`, error);
+      this.logger.error(
+        `Verification email delivery failed for ${email}`,
+        error,
+      );
       throw error;
     }
     return { message: 'Verification code sent to email', userId: user.id };

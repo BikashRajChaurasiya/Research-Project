@@ -1,5 +1,7 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3005";
 
+export type AcademicDocumentType = "TERM_PAPER" | "THESIS";
+
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("token");
@@ -171,6 +173,35 @@ export const api = {
     ),
   exportDocxUrl: (projectId: string) =>
     `${API_BASE}/projects/${projectId}/report/export.docx`,
+
+  // ── Term paper / thesis drafts ──
+  generateAcademicDocument: (projectId: string, type: AcademicDocumentType) =>
+    request(`/projects/${projectId}/academic-documents/${type}/generate`, {
+      method: "POST",
+      signal: AbortSignal.timeout(300_000),
+    }),
+  getLatestAcademicDocument: (projectId: string, type: AcademicDocumentType) =>
+    request(`/projects/${projectId}/academic-documents/${type}/latest`),
+  listAcademicDocumentVersions: (
+    projectId: string,
+    type: AcademicDocumentType,
+  ) => request(`/projects/${projectId}/academic-documents/${type}/versions`),
+  downloadAcademicDocument: (
+    projectId: string,
+    type: AcademicDocumentType,
+    version?: number,
+  ) =>
+    request(
+      `/projects/${projectId}/academic-documents/${type}/export.docx${version ? `?version=${version}` : ""}`,
+    ),
+  downloadAcademicDocumentPdf: (
+    projectId: string,
+    type: AcademicDocumentType,
+    version?: number,
+  ) =>
+    request(
+      `/projects/${projectId}/academic-documents/${type}/export.pdf${version ? `?version=${version}` : ""}`,
+    ),
 
   // ── Settings ──
   getApiKeyStatus: () => request("/settings/api-key"),

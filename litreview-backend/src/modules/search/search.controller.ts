@@ -9,7 +9,10 @@ export class SearchController {
   constructor(private searchService: SearchService) {}
 
   @Post('fetch')
-  fetch(@CurrentUser() user: { id: string }, @Param('projectId') projectId: string) {
+  fetch(
+    @CurrentUser() user: { id: string },
+    @Param('projectId') projectId: string,
+  ) {
     return this.searchService.fetchPapers(user.id, projectId);
   }
 }

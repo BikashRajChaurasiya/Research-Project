@@ -49,6 +49,7 @@ model Project {
   sources         Source[]
   auditLogs       AuditLog[]
   reports         ReportVersion[]
+  academicDocuments AcademicDocument[]
 }
 
 model Source {
@@ -89,4 +90,23 @@ model ReportVersion {
   createdAt          DateTime @default(now())
 
   @@unique([projectId, version])
+}
+
+enum AcademicDocumentType {
+  TERM_PAPER
+  THESIS
+}
+
+model AcademicDocument {
+  id                 String               @id @default(uuid())
+  projectId          String
+  project            Project              @relation(fields: [projectId], references: [id])
+  type               AcademicDocumentType
+  version            Int
+  contentMarkdown    String
+  estimatedTokenCost Float?
+  createdAt          DateTime             @default(now())
+
+  @@unique([projectId, type, version])
+  @@index([projectId, type, createdAt])
 }

@@ -12,6 +12,7 @@ import { SettingsModule } from './modules/settings/settings.module';
 import { SourcesModule } from './modules/sources/sources.module';
 import { HealthController } from './health.controller';
 import { PrismaService } from './prisma/prisma.service';
+import { AcademicDocumentsModule } from './modules/academic-documents/academic-documents.module';
 
 @Module({
   controllers: [HealthController],
@@ -27,6 +28,7 @@ import { PrismaService } from './prisma/prisma.service';
     ReportModule,
     SettingsModule,
     SourcesModule,
+    AcademicDocumentsModule,
   ],
 })
 export class AppModule {}

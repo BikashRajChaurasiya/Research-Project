@@ -30,12 +30,17 @@ Each source belongs to one project. Sources may originate from automated search 
 
 `id` (UUID primary key), `projectId` (foreign key), `version`, `contentMarkdown`, `estimatedTokenCost?`, `createdAt` (now). The pair `(projectId, version)` is unique. Each version belongs to one project.
 
+### AcademicDocument
+
+`id` (UUID primary key), `projectId` (foreign key), `type` (`TERM_PAPER` or `THESIS`), `version`, `contentMarkdown`, `estimatedTokenCost?`, `createdAt` (now). The tuple `(projectId, type, version)` is unique so term-paper and thesis version histories remain separate. The generator cites only kept project sources and leaves thesis findings pending when no study data exist.
+
 ## Relationships
 
 ```text
 User 1 ── * Project 1 ── * Source
                      ├── * AuditLog
-                     └── * ReportVersion
+                     ├── * ReportVersion
+                     └── * AcademicDocument
 ```
 
 The Prisma schema declares foreign keys; the initial migration uses `ON DELETE RESTRICT` for related rows. The application soft-deletes projects by setting deletion fields. PostgreSQL database name, user and connection settings come from `DATABASE_URL`.

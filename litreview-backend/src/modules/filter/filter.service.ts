@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { cosineSimilarity } from '../../common/utils/text-similarity';
 
@@ -7,19 +12,27 @@ export class FilterService {
   constructor(private prisma: PrismaService) {}
 
   private async getOwnedProject(userId: string, projectId: string) {
-    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
-    if (!project || project.isDeleted) throw new NotFoundException('Project not found');
-    if (project.userId !== userId) throw new ForbiddenException('Not your project');
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
+    if (!project || project.isDeleted)
+      throw new NotFoundException('Project not found');
+    if (project.userId !== userId)
+      throw new ForbiddenException('Not your project');
     return project;
   }
 
   async runFilters(userId: string, projectId: string) {
     const project = await this.getOwnedProject(userId, projectId);
-    const allSources = await this.prisma.source.findMany({ where: { projectId } });
+    const allSources = await this.prisma.source.findMany({
+      where: { projectId },
+    });
     const totalRaw = allSources.length;
 
     if (totalRaw === 0) {
-      throw new BadRequestException('No sources found — run search/fetch first');
+      throw new BadRequestException(
+        'No sources found — run search/fetch first',
+      );
     }
 
     // --- Stage 1: Dedup by DOI ---
@@ -27,7 +40,10 @@ export class FilterService {
     const beforeDedup = allSources.length;
     const deduplicated = allSources.filter((s) => {
       if (!s.doi) return true; // keep sources without DOI, can't dedup them
-      const normalizedDoi = s.doi.toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').trim();
+      const normalizedDoi = s.doi
+        .toLowerCase()
+        .replace(/^https?:\/\/(dx\.)?doi\.org\//, '')
+        .trim();
       if (seenDoi.has(normalizedDoi)) return false;
       seenDoi.add(normalizedDoi);
       return true;
@@ -38,7 +54,8 @@ export class FilterService {
         stage: 'DEDUP',
         totalBefore: beforeDedup,
         totalAfter: deduplicated.length,
-        reason: 'Duplicate DOI records excluded from this filter pass; original records are retained.',
+        reason:
+          'Duplicate DOI records excluded from this filter pass; original records are retained.',
       },
     });
 
@@ -46,7 +63,10 @@ export class FilterService {
     const beforeYear = deduplicated.length;
     const sources = deduplicated.filter((s) => {
       if (!s.year) return true;
-      return (!project.yearFrom || s.year >= project.yearFrom) && (!project.yearTo || s.year <= project.yearTo);
+      return (
+        (!project.yearFrom || s.year >= project.yearFrom) &&
+        (!project.yearTo || s.year <= project.yearTo)
+      );
     });
     if (project.yearFrom || project.yearTo) {
       await this.prisma.auditLog.create({
@@ -68,13 +88,20 @@ export class FilterService {
       return { ...s, relevancyScore: score };
     });
 
-    await this.prisma.$transaction(scored.map((s) =>
-      this.prisma.source.update({ where: { id: s.id }, data: { relevancyScore: s.relevancyScore } }),
-    ));
+    await this.prisma.$transaction(
+      scored.map((s) =>
+        this.prisma.source.update({
+          where: { id: s.id },
+          data: { relevancyScore: s.relevancyScore },
+        }),
+      ),
+    );
 
     const beforeRelevancy = scored.length;
     const RELEVANCY_THRESHOLD = 0.05; // adjustable — deliberately low since local TF-similarity scores run lower than true embeddings
-    const relevant = scored.filter((s) => s.relevancyScore >= RELEVANCY_THRESHOLD);
+    const relevant = scored.filter(
+      (s) => s.relevancyScore >= RELEVANCY_THRESHOLD,
+    );
     await this.prisma.auditLog.create({
       data: {
         projectId,
@@ -111,7 +138,10 @@ export class FilterService {
       },
     });
 
-    await this.prisma.project.update({ where: { id: projectId }, data: { status: 'FILTERED' } });
+    await this.prisma.project.update({
+      where: { id: projectId },
+      data: { status: 'FILTERED' },
+    });
 
     return {
       totalRawFetched: totalRaw,
@@ -130,11 +160,22 @@ export class FilterService {
     });
   }
 
-  async updateTriage(userId: string, projectId: string, sourceId: string, isFinalKept: boolean) {
+  async updateTriage(
+    userId: string,
+    projectId: string,
+    sourceId: string,
+    isFinalKept: boolean,
+  ) {
     const project = await this.getOwnedProject(userId, projectId);
-    const source = await this.prisma.source.findUnique({ where: { id: sourceId } });
-    if (!source || source.projectId !== project.id) throw new NotFoundException('Source not found');
+    const source = await this.prisma.source.findUnique({
+      where: { id: sourceId },
+    });
+    if (!source || source.projectId !== project.id)
+      throw new NotFoundException('Source not found');
 
-    return this.prisma.source.update({ where: { id: sourceId }, data: { isFinalKept } });
+    return this.prisma.source.update({
+      where: { id: sourceId },
+      data: { isFinalKept },
+    });
   }
 }

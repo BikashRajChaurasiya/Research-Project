@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  InternalServerErrorException,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -49,7 +50,7 @@ Return ONLY valid JSON in this exact shape, no other text:
     let keywords: Record<string, string[]>;
     try {
       const cleaned = result.text.replace(/```json|```/g, '').trim();
-      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+      const parsed = JSON.parse(cleaned) as unknown as Record<string, unknown>;
       const groups = [
         'Core Concepts',
         'Geography',
@@ -102,8 +103,18 @@ Return ONLY valid JSON in this exact shape, no other text:
 
   async getKeywords(userId: string, projectId: string) {
     const project = await this.getOwnedProject(userId, projectId);
+    let keywords: unknown = null;
+    if (project.keywordsJson) {
+      try {
+        keywords = JSON.parse(project.keywordsJson) as unknown;
+      } catch {
+        throw new InternalServerErrorException(
+          'Stored project keywords are invalid. Regenerate the keywords to repair this project.',
+        );
+      }
+    }
     return {
-      keywords: project.keywordsJson ? JSON.parse(project.keywordsJson) : null,
+      keywords,
     };
   }
 

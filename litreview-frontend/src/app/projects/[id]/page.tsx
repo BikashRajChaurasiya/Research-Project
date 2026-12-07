@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "@/lib/api";
+import { api, type AcademicDocumentType } from "@/lib/api";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import { errorMessage } from "@/lib/errors";
@@ -30,6 +30,10 @@ interface ReportVersion {
   contentMarkdown: string;
   createdAt: string;
   estimatedTokenCost: number | null;
+}
+
+interface AcademicDocument extends ReportVersion {
+  type: AcademicDocumentType;
 }
 
 interface Source {
@@ -78,6 +82,12 @@ export default function ProjectPage() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [report, setReport] = useState<ReportVersion | null>(null);
   const [reportVersions, setReportVersions] = useState<ReportVersion[]>([]);
+  const [termPaper, setTermPaper] = useState<AcademicDocument | null>(null);
+  const [thesis, setThesis] = useState<AcademicDocument | null>(null);
+  const [termPaperVersions, setTermPaperVersions] = useState<
+    AcademicDocument[]
+  >([]);
+  const [thesisVersions, setThesisVersions] = useState<AcademicDocument[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [updatingSourceId, setUpdatingSourceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,12 +121,31 @@ export default function ProjectPage() {
 
       const triage = await api.getTriage(projectId);
       setSources(triage);
-      const [latest, versions] = await Promise.all([
+      const [
+        latest,
+        versions,
+        latestTermPaper,
+        latestThesis,
+        termVersions,
+        thesisDocumentVersions,
+      ] = await Promise.all([
         api.getLatestReport(projectId).catch(() => null),
         api.listReportVersions(projectId).catch(() => []),
+        api
+          .getLatestAcademicDocument(projectId, "TERM_PAPER")
+          .catch(() => null),
+        api.getLatestAcademicDocument(projectId, "THESIS").catch(() => null),
+        api
+          .listAcademicDocumentVersions(projectId, "TERM_PAPER")
+          .catch(() => []),
+        api.listAcademicDocumentVersions(projectId, "THESIS").catch(() => []),
       ]);
       setReport(latest);
       setReportVersions(versions);
+      setTermPaper(latestTermPaper);
+      setThesis(latestThesis);
+      setTermPaperVersions(termVersions);
+      setThesisVersions(thesisDocumentVersions);
     } catch (err: unknown) {
       const message = errorMessage(err);
       if (/401|unauthorized/i.test(message)) router.push("/login");
@@ -258,6 +287,182 @@ export default function ProjectPage() {
     });
   }
 
+  async function handleGenerateAcademicDocument(type: AcademicDocumentType) {
+    const label = type === "TERM_PAPER" ? "term paper" : "thesis";
+    await run(type.toLowerCase(), async () => {
+      const result = await api.generateAcademicDocument(projectId, type);
+      if (type === "TERM_PAPER") setTermPaper(result);
+      else setThesis(result);
+      setNotice(
+        `${label[0].toUpperCase()}${label.slice(1)} draft generated. Check citations, source metadata, and every missing-information note before use.`,
+      );
+    });
+  }
+
+  async function handleDownloadAcademicDocument(
+    type: AcademicDocumentType,
+    format: "docx" | "pdf",
+    version?: number,
+  ) {
+    const label = type === "TERM_PAPER" ? "term-paper" : "thesis";
+    const action = `${type.toLowerCase()}-${format}`;
+    setBusy(action);
+    setError(null);
+    try {
+      const blob = (
+        format === "docx"
+          ? await api.downloadAcademicDocument(projectId, type, version)
+          : await api.downloadAcademicDocumentPdf(projectId, type, version)
+      ) as Blob;
+      const valid =
+        format === "docx"
+          ? blob.type.includes("wordprocessingml.document")
+          : blob.type === "application/pdf";
+      if (!blob.size || !valid)
+        throw new Error(
+          `The server returned an invalid ${format.toUpperCase()} file.`,
+        );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${label}-v${version ?? "latest"}.${format}`;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err: unknown) {
+      setError(`${format.toUpperCase()} download failed: ${errorMessage(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function academicDocumentPanel(
+    type: AcademicDocumentType,
+    label: string,
+    document: AcademicDocument | null,
+    versions: AcademicDocument[],
+  ) {
+    const selected = type === "TERM_PAPER" ? setTermPaper : setThesis;
+    return (
+      <section className="card p-5 mb-5" aria-labelledby={`${type}-title`}>
+        <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
+          <div>
+            <h3 id={`${type}-title`} className="text-lg font-semibold">
+              {label}
+            </h3>
+            <p className="text-sm mt-1" style={{ color: "#6b7280" }}>
+              Generated from up to 60 of this project’s highest-ranked kept
+              sources. Verify APA metadata and complete all missing information
+              before submission.
+            </p>
+          </div>
+          <button
+            className="btn-primary"
+            onClick={() => void handleGenerateAcademicDocument(type)}
+            disabled={busy !== null || keptCount === 0}
+          >
+            {busy === type.toLowerCase()
+              ? "Generating draft…"
+              : document
+                ? `Regenerate ${label.toLowerCase()}`
+                : `Generate ${label.toLowerCase()}`}
+          </button>
+        </div>
+        {type === "THESIS" && (
+          <p
+            className="text-sm mb-3 p-3 rounded"
+            style={{ background: "#fef3c7", color: "#92400e" }}
+          >
+            No field data are stored in this project. The generated thesis must
+            mark findings as pending and must not invent results.
+          </p>
+        )}
+        {!document && keptCount === 0 && (
+          <p className="text-sm" style={{ color: "#6b7280" }}>
+            Keep at least one source in the literature review first.
+          </p>
+        )}
+        {document && (
+          <>
+            <div className="flex gap-2 flex-wrap items-center mb-3">
+              <button
+                className="btn-secondary"
+                disabled={busy !== null}
+                onClick={() =>
+                  void handleDownloadAcademicDocument(
+                    type,
+                    "docx",
+                    document.version,
+                  )
+                }
+              >
+                Download .docx
+              </button>
+              <button
+                className="btn-secondary"
+                disabled={busy !== null}
+                onClick={() =>
+                  void handleDownloadAcademicDocument(
+                    type,
+                    "pdf",
+                    document.version,
+                  )
+                }
+              >
+                Download PDF
+              </button>
+              {versions.length > 1 && (
+                <label
+                  className="flex items-center gap-2 text-sm"
+                  style={{ color: "#6b7280" }}
+                >
+                  Version
+                  <select
+                    value={document.id}
+                    onChange={(event) => {
+                      const version = versions.find(
+                        (item) => item.id === event.target.value,
+                      );
+                      if (version) selected(version);
+                    }}
+                    aria-label={`${label} version`}
+                  >
+                    {versions.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        v{version.version} ·{" "}
+                        {new Date(version.createdAt).toLocaleString()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <div
+              className="text-xs p-2 rounded mb-3"
+              style={{ background: "#fef3c7", color: "#92400e" }}
+            >
+              AI-assisted draft. References use available source metadata;
+              verify APA details and all claims before submission.
+            </div>
+            <div
+              className="markdown-content max-w-none p-5 rounded-md max-h-[600px] overflow-y-auto"
+              style={{
+                background: "#fafafa",
+                border: "1px solid var(--border, #e5e7eb)",
+              }}
+            >
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {document.contentMarkdown}
+              </ReactMarkdown>
+            </div>
+          </>
+        )}
+      </section>
+    );
+  }
+
   async function savePdf(version?: number, generatedAt?: string) {
     const blob = (await api.downloadReportPdf(projectId, version)) as Blob;
     if (!blob.size || blob.type !== "application/pdf") {
@@ -270,7 +475,11 @@ export default function ProjectPage() {
       .replace(/^_+|_+$/g, "")
       .slice(0, 60);
     const now = generatedAt ? new Date(generatedAt) : new Date();
-    const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+    const date = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -1059,10 +1268,18 @@ export default function ProjectPage() {
               </button>
               {hasReport && (
                 <>
-                  <button className="btn-secondary" onClick={handleDownloadPdf} disabled={busy !== null}>
+                  <button
+                    className="btn-secondary"
+                    onClick={handleDownloadPdf}
+                    disabled={busy !== null}
+                  >
                     {busy === "pdf" ? "Preparing PDF…" : "⬇ Download PDF"}
                   </button>
-                  <button className="btn-secondary" onClick={handleDownloadDocx} disabled={busy !== null}>
+                  <button
+                    className="btn-secondary"
+                    onClick={handleDownloadDocx}
+                    disabled={busy !== null}
+                  >
                     ⬇ Download .docx
                   </button>
                 </>
@@ -1124,6 +1341,26 @@ export default function ProjectPage() {
                 </div>
               </>
             )}
+          </StepCard>
+          <StepCard
+            number={5}
+            title="Term paper and thesis"
+            description="Generate separate APA-cited academic drafts from the sources you kept. Missing research details stay marked for completion."
+            active={keptCount > 0}
+            done={!!termPaper && !!thesis}
+          >
+            <p className="text-sm mb-4" style={{ color: "#6b7280" }}>
+              Drafts use up to 60 of the highest-ranked kept sources. Check
+              author, year, DOI, and any missing journal details before using
+              the documents.
+            </p>
+            {academicDocumentPanel(
+              "TERM_PAPER",
+              "Term paper",
+              termPaper,
+              termPaperVersions,
+            )}
+            {academicDocumentPanel("THESIS", "Thesis", thesis, thesisVersions)}
           </StepCard>
         </div>
 

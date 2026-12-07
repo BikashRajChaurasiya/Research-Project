@@ -28,7 +28,7 @@ Open `http://localhost:3004`.
 
 - `/register`, `/login`, `/forgot-password`, `/reset-password`: account lifecycle
 - `/`: project dashboard, archive, restore, delete, and create projects
-- `/projects/[id]`: keywords, OpenAlex search, manual imports, filtering, source review, paper drafts, version history, and DOCX export
+- `/projects/[id]`: keywords, OpenAlex search, manual imports, filtering, source review, literature reports, separate term-paper and thesis drafts, version history, and DOCX/PDF export
 - `/settings`: provider key and model settings, plus monthly AI usage
 
 ## Production build

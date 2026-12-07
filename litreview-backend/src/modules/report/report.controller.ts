@@ -97,19 +97,41 @@ export class ReportController {
     @Query('version') requestedVersion: string | undefined,
     @Res() res: Response,
   ) {
-    const versionNumber = requestedVersion === undefined ? undefined : Number(requestedVersion);
-    if (versionNumber !== undefined && (!Number.isInteger(versionNumber) || versionNumber < 1)) {
-      throw new BadRequestException('Report version must be a positive integer');
+    const versionNumber =
+      requestedVersion === undefined ? undefined : Number(requestedVersion);
+    if (
+      versionNumber !== undefined &&
+      (!Number.isInteger(versionNumber) || versionNumber < 1)
+    ) {
+      throw new BadRequestException(
+        'Report version must be a positive integer',
+      );
     }
-    const report = versionNumber === undefined
-      ? await this.reportService.getLatest(user.id, projectId)
-      : await this.reportService.getVersion(user.id, projectId, versionNumber);
-    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
+    const report =
+      versionNumber === undefined
+        ? await this.reportService.getLatest(user.id, projectId)
+        : await this.reportService.getVersion(
+            user.id,
+            projectId,
+            versionNumber,
+          );
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+    });
     const title = project?.topic ?? 'Literature Review';
-    const safeName = title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'Research_Report';
+    const safeName =
+      title
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 60) || 'Research_Report';
     const date = report.createdAt.toISOString().slice(0, 10);
-    const pdf = markdownToPdfStream(report.contentMarkdown, title, report.createdAt);
+    const pdf = markdownToPdfStream(
+      report.contentMarkdown,
+      title,
+      report.createdAt,
+    );
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="Report_${safeName}_${date}.pdf"`,

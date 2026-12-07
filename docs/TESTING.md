@@ -1,14 +1,20 @@
 # Testing
 
-## Available automated test
+## Automated checks
 
-The backend `npm test` script first builds the NestJS application, then runs `test/health.controller.test.cjs` with Node's test runner. It checks a successful database probe and a simulated database outage. Run it from `litreview-backend`:
+The backend `npm test` script builds the NestJS application, runs all Jest unit tests under `src` (including citation, thesis-safety, and date-filter tests), and runs the Node tests for health checks and DOCX/PDF exports. Run it from `litreview-backend`:
 
 ```sh
 npm test
 ```
 
-The frontend has `npm run lint` and `npm run build` scripts but no test script in its package manifest. The backend package also defines lint/build scripts. Note: backend `npm run lint` uses ESLint `--fix`, so it may modify source files.
+The frontend has `npm run lint` and `npm run build` scripts but no separate frontend test suite. Backend lint is a repository-wide, non-mutating static check. Run lint from each app directory.
+
+Academic-document citation helpers have focused Jest coverage. Run it from `litreview-backend` with:
+
+```sh
+node node_modules/jest/bin/jest.js --runInBand modules/academic-documents/academic-document.utils.spec.ts modules/academic-documents/academic-documents.service.spec.ts
+```
 
 ## Manual smoke steps
 
@@ -18,15 +24,19 @@ The frontend has `npm run lint` and `npm run build` scripts but no test script i
 4. Create a project. Expected: it appears on the dashboard and is scoped to the signed-in user.
 5. Generate keywords, fetch sources, run filters, and toggle a triage decision. Expected: each action returns updated workflow data. Live provider-dependent results require configured access and are variable.
 6. Generate a report, inspect versions, download PDF and DOCX. Expected: attachments open as the corresponding formats and are associated with the selected saved version.
+7. Keep source records and generate a term paper and thesis from the project page. Expected: separate version histories, in-text APA citations mapped to kept sources, only cited-source references, and working DOCX/PDF exports. The thesis must label absent field results as pending.
 
-## Results for this documentation pass
+## Latest verification
 
 | Check | Expected | Actual |
 | --- | --- | --- |
-| Inspect backend/frontend scripts, schemas, environment examples, and active route files | Commands and features can be documented from source | Completed by source inspection |
-| Run backend automated test suite | Build plus two health-controller tests pass | **Not verified**; tests were not run |
-| Clean-copy dependency install | `npm ci` completes from the app lockfile | Attempted with `npm ci --offline` in a fresh archive of the committed project; blocked because `zwitch@2.0.4` was not cached. Network access was unavailable, so installation could not continue. |
-| Apply migrations and run against live PostgreSQL | Setup completes and health endpoint reports connected | **Not verified**; no clean-copy database migration or live API run was completed |
-| Exercise registration, OpenRouter, email delivery, workflow, PDF/DOCX end to end | User-visible flows complete | **Not verified** in this pass |
-
-Historic build logs contain prior positive test notes, but they do not prove the current checkout passes those tests. Do not treat them as current test results.
+| Backend build and automated tests | Build, Jest unit tests, exports, and health checks pass | **Pass**: 3 Jest suites / 16 tests and 4 Node tests |
+| Academic-document feature lint | Changed module and app module lint cleanly | **Pass** |
+| Frontend lint | ESLint completes without findings | **Pass** |
+| Frontend production build | Next.js production build completes | **Pass** |
+| Backend production start | `npm run start:prod` starts the compiled app and health returns a connected database | **Pass** |
+| Prisma schema validation | Schema is valid | **Pass** |
+| Dependency advisories | No known dependency advisories | **Frontend: 0**; backend full audit reports 23 (19 moderate, 4 high). The high findings are in Prisma 6 CLI/config dependencies; npm offers a Prisma 7 major upgrade, which would require a separate Prisma migration. |
+| Repository-wide backend lint | No source lint findings | **Pass** |
+| Apply migrations and run against live PostgreSQL | Migration deploys and health endpoint connects | **Pass**: schema is current; health returned connected; authenticated project/source/thesis-version API smoke passed and temporary records were removed |
+| Exercise provider-backed features end to end | Auth, OpenAlex, OpenRouter, mail, workflow, and exports complete | **Not verified**: OpenAlex/OpenRouter/Resend require external services and configured credentials |

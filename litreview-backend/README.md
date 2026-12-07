@@ -63,8 +63,11 @@ In another terminal, follow [`../litreview-frontend/README.md`](../litreview-fro
 4. Run reversible deduplication, year screening, and local text similarity ranking.
 5. Review sources and select the evidence to include.
 6. Generate a literature-based research paper draft, review its citations, and export any saved version to DOCX.
+7. Generate separate term-paper and thesis drafts from the kept sources, review their APA citations and missing-information notices, and export saved versions to DOCX or PDF.
 
 AI output is a draft. Search coverage depends on OpenAlex metadata, relevance ranking is local text similarity rather than semantic embeddings, and geographic tiers use title/abstract keyword heuristics. The application does not certify originality or replace researcher citation checks.
+
+Thesis drafts do not include fabricated fieldwork. When no participant dataset is stored, findings remain explicitly pending and require an approved protocol, data collection, and researcher analysis.
 
 ## Useful commands
 

@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { JwtAuthGuard } from '../../common/guards/auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { FilterService } from './filter.service';
@@ -10,12 +18,18 @@ export class FilterController {
   constructor(private filterService: FilterService) {}
 
   @Post('filter/run')
-  run(@CurrentUser() user: { id: string }, @Param('projectId') projectId: string) {
+  run(
+    @CurrentUser() user: { id: string },
+    @Param('projectId') projectId: string,
+  ) {
     return this.filterService.runFilters(user.id, projectId);
   }
 
   @Get('triage')
-  getTriage(@CurrentUser() user: { id: string }, @Param('projectId') projectId: string) {
+  getTriage(
+    @CurrentUser() user: { id: string },
+    @Param('projectId') projectId: string,
+  ) {
     return this.filterService.getTriageList(user.id, projectId);
   }
 
@@ -26,6 +40,11 @@ export class FilterController {
     @Param('sourceId') sourceId: string,
     @Body() dto: UpdateTriageDto,
   ) {
-    return this.filterService.updateTriage(user.id, projectId, sourceId, dto.isFinalKept);
+    return this.filterService.updateTriage(
+      user.id,
+      projectId,
+      sourceId,
+      dto.isFinalKept,
+    );
   }
 }

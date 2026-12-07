@@ -9,6 +9,7 @@ LitReview is a web application for organizing literature review research. It com
 - OpenAlex paper search and local text-similarity ranking.
 - Optional OpenRouter model and API-key settings, with a monthly usage estimate.
 - PDF and DOCX exports of saved report versions.
+- Separate, versioned term-paper and thesis drafts with source-based APA citations and PDF/DOCX exports. Thesis chapters requiring field data remain clearly pending until verified results are supplied.
 
 Generated academic text is a draft and should be checked by a researcher. Search and ranking depend on metadata and local text similarity.
 

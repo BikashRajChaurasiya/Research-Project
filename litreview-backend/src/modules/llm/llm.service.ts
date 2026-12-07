@@ -43,7 +43,11 @@ function parseOpenRouterResponse(
       try {
         events.push(JSON.parse(chunk) as OpenRouterResponse);
       } catch (error) {
-        if (!events.some((event) => event.choices?.some((choice) => choice.finish_reason))) {
+        if (
+          !events.some((event) =>
+            event.choices?.some((choice) => choice.finish_reason),
+          )
+        ) {
           throw error;
         }
         break;
@@ -55,7 +59,11 @@ function parseOpenRouterResponse(
       .map((content) =>
         typeof content === 'string'
           ? content
-          : content.map((part) => (typeof part === 'string' ? part : (part.text ?? ''))).join(''),
+          : content
+              .map((part) =>
+                typeof part === 'string' ? part : (part.text ?? ''),
+              )
+              .join(''),
       )
       .join('');
     const usage = events.find((event) => event.usage)?.usage;
@@ -68,16 +76,22 @@ function parseOpenRouterResponse(
       completed: doneMarker || !!finishReason,
     };
   }
-  return { ...(JSON.parse(normalizedBody) as OpenRouterResponse), completed: true };
+  return {
+    ...(JSON.parse(normalizedBody) as OpenRouterResponse),
+    completed: true,
+  };
 }
 
-async function readCompletionResponse(response: Response): Promise<OpenRouterResponse> {
+async function readCompletionResponse(
+  response: Response,
+): Promise<OpenRouterResponse> {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
   if (!contentType.includes('text/event-stream')) {
     return parseOpenRouterResponse(await response.text(), contentType);
   }
 
-  if (!response.body) throw new Error('OpenRouter returned an empty response stream.');
+  if (!response.body)
+    throw new Error('OpenRouter returned an empty response stream.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let body = '';
@@ -95,12 +109,12 @@ async function readCompletionResponse(response: Response): Promise<OpenRouterRes
   }
 
   const result = parseOpenRouterResponse(body, contentType);
-  if (!result.completed) throw new Error('The provider stream ended before completion.');
+  if (!result.completed)
+    throw new Error('The provider stream ended before completion.');
   return result;
 }
 
 const DEFAULT_FREE_MODEL = 'openrouter/free';
-const LONG_REPORT_FALLBACK_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
 @Injectable()
 export class LlmService {
@@ -174,7 +188,11 @@ export class LlmService {
         'http://localhost:3004',
       'X-Title': 'LitReview',
     };
-    const fetchCompletion = (timeoutMs = 150_000, requestedModel = model) =>
+    const fetchCompletion = (
+      timeoutMs = 150_000,
+      requestedModel = model,
+      stream = true,
+    ) =>
       fetch(completionUrl, {
         method: 'POST',
         headers: completionHeaders,
@@ -182,7 +200,7 @@ export class LlmService {
         body: JSON.stringify({
           model: requestedModel,
           max_tokens: maxTokens,
-          stream: true,
+          stream,
           messages: [{ role: 'user', content: prompt }],
         }),
       });
@@ -241,15 +259,21 @@ export class LlmService {
       this.logger.warn(
         `[LLM] Provider response stream interrupted: status=${response.status}, contentType="${response.headers.get('content-type') ?? 'not provided'}", error=${error instanceof Error ? `${error.name}: ${error.message.slice(0, 120)}` : 'unknown'}. Retrying once.`,
       );
-      const retryModel = model === '~recursive/flint-latest:free'
-        ? LONG_REPORT_FALLBACK_MODEL
-        : model;
+      // Avoid pinning recovery to a single free model that may be unavailable.
+      // OpenRouter's free router selects from its current compatible catalog.
+      const retryModel = DEFAULT_FREE_MODEL;
       if (retryModel !== model) {
-        this.logger.warn(`[LLM] Retrying interrupted Flint request with fallback model="${retryModel}".`);
+        this.logger.warn(
+          `[LLM] Retrying interrupted request with fallback model="${retryModel}" using a non-streaming response.`,
+        );
+      } else {
+        this.logger.warn(
+          `[LLM] Retrying interrupted free-router request with a non-streaming response.`,
+        );
       }
       let retryResponse: Response;
       try {
-        retryResponse = await fetchCompletion(120_000, retryModel);
+        retryResponse = await fetchCompletion(120_000, retryModel, false);
       } catch {
         throw new ServiceUnavailableException(
           `The selected model timed out, and the retry with "${retryModel}" could not connect. Check the backend connection and try again.`,
@@ -268,7 +292,7 @@ export class LlmService {
           `[LLM] Provider retry stream interrupted on model="${retryModel}": status=${retryResponse.status}, error=${retryError instanceof Error ? `${retryError.name}: ${retryError.message.slice(0, 120)}` : 'unknown'}.`,
         );
         throw new ServiceUnavailableException(
-          `The AI provider also interrupted the retry using "${retryModel}". Check backend network access or choose a different model in AI Settings.`,
+          `The AI provider interrupted both the original request and the non-streaming retry using "${retryModel}". Check backend network access, API key status, and model availability in AI Settings.`,
         );
       }
     }

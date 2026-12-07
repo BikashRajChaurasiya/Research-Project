@@ -70,6 +70,20 @@ All routes require a token and project ownership.
 | `GET /projects/:projectId/report/export.docx?version=N` | Optional positive integer version | DOCX attachment; defaults to latest |
 | `GET /projects/:projectId/report/export.pdf?version=N` | Optional positive integer version | PDF attachment; defaults to latest |
 
+## Term papers and thesis drafts
+
+These document types are saved independently from literature-review report versions. All routes require a token and ownership of the project. `:type` is `TERM_PAPER` or `THESIS`.
+
+| Method and path | Request | Result |
+| --- | --- | --- |
+| `POST /projects/:projectId/academic-documents/:type/generate` | Empty body | New saved version generated from kept sources |
+| `GET /projects/:projectId/academic-documents/:type/latest` | — | Latest saved version of that document type |
+| `GET /projects/:projectId/academic-documents/:type/versions` | — | Versions newest first |
+| `GET /projects/:projectId/academic-documents/:type/export.docx?version=N` | Optional positive integer version | DOCX attachment; defaults to latest |
+| `GET /projects/:projectId/academic-documents/:type/export.pdf?version=N` | Optional positive integer version | PDF attachment; defaults to latest |
+
+Generation requires at least one kept source and uses at most the 60 highest-ranked kept records. The model must cite with source markers; the API resolves those markers to author-year citations and constructs references only from the corresponding source metadata. Unknown or missing citation markers prevent saving. Author, year, journal, and DOI metadata still require researcher verification. Thesis generation marks empirical findings as pending because the project has no field-data store.
+
 ## Settings and usage
 
 All routes require a token.

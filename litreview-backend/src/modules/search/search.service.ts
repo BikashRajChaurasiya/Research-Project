@@ -23,6 +23,16 @@ interface OpenAlexResponse {
   results?: OpenAlexWork[];
 }
 
+export function buildPublicationDateFilter(
+  yearFrom?: number | null,
+  yearTo?: number | null,
+): string | null {
+  const filters: string[] = [];
+  if (yearFrom) filters.push(`from_publication_date:${yearFrom}-01-01`);
+  if (yearTo) filters.push(`to_publication_date:${yearTo}-12-31`);
+  return filters.length ? filters.join(',') : null;
+}
+
 function rebuildAbstract(
   invertedIndex?: Record<string, number[]>,
 ): string | null {
@@ -100,9 +110,8 @@ export class SearchService {
       `https://api.openalex.org/works?search=${encodeURIComponent(query)}` +
       `&per-page=${Math.min(perPage, 200)}` +
       `&page=${page}`;
-    if (yearFrom && yearTo) {
-      url += `&filter=from_publication_date:${yearFrom}-01-01,to_publication_date:${yearTo}-12-31`;
-    }
+    const dateFilter = buildPublicationDateFilter(yearFrom, yearTo);
+    if (dateFilter) url += `&filter=${encodeURIComponent(dateFilter)}`;
     return url + mailtoParam;
   }
 
