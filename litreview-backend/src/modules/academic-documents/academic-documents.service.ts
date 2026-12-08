@@ -68,7 +68,7 @@ export class AcademicDocumentsService {
       orderBy: { createdAt: 'asc' },
     });
     const prompt = this.buildPrompt(type, project, sources, audit);
-    const outputTokens = type === AcademicDocumentType.THESIS ? 12_000 : 7_000;
+    const outputTokens = type === AcademicDocumentType.THESIS ? 12_000 : 10_000;
     await this.cost.checkBudget(
       userId,
       Math.ceil(prompt.length / 4) + outputTokens,
@@ -199,16 +199,18 @@ Kept source records (${sources.length}, selected from the up-to-60 highest-ranke
       return `${shared}
 Write a complete, non-empirical critical review term paper. Aim for a coherent, substantial paper (about 3,000–4,000 words if the available material supports it), not padding. Use this order and Markdown headings:
 1. Title page details (use only known project context; leave placeholders for missing course, instructor, roll number, and submission date)
-2. Abstract with labeled Purpose, Method, Results, and Conclusions, 150–250 words; Results describes the thematic literature synthesis, not new data
+2. Abstract: after the exact heading "## Abstract", write one paragraph of 150–250 words containing all four literal labels "Purpose:", "Method:", "Results:", and "Conclusions:". Do not put another heading or list between the abstract heading and this paragraph. Results describes the thematic literature synthesis, not new data.
 3. Keywords
 4. Introduction (background, rationale, objectives, research questions)
 5. Method (describe only the supplied-source narrative review; report its scope and limits accurately)
 6. Results / Thematic Literature Review (synthesize and compare themes; report disagreements and limits)
 7. Discussion (relate the evidence to the topic, implications, limitations)
-8. Conclusion and recommendations
-9. Acknowledgments (use a short placeholder; do not invent people or support)
-10. Data Availability Statement (state that no original dataset was collected)
-Include an "Information still needed" section for unprovided institutional/course details or sources needed. No original data were collected. Do not claim that the source list is exhaustive. Keep the final document within the supplied guideline’s suggested 40-page ceiling where feasible.
+8. Research Gap (state only gaps supported by the supplied sources and identify what evidence is still missing)
+9. Conclusion and recommendations
+10. Acknowledgments (use a short placeholder; do not invent people or support)
+11. Data Availability Statement (state that no original dataset was collected)
+12. Information still needed (list unprovided institutional/course details or sources needed)
+No original data were collected. Do not claim that the source list is exhaustive. Keep the final document within the supplied guideline’s suggested 40-page ceiling where feasible. Use these exact headings for required sections: "## Research Gap", "## Acknowledgments", "## Data Availability Statement", and "## Information still needed".
 `;
     }
 
